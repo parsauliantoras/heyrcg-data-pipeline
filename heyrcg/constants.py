@@ -74,4 +74,5 @@ class ExitCode(IntEnum):
     FAILED = 1
     BATCH_CONFLICT = 2
 
+
 MYSQL_BROWSE_SCHEMA_NAME = "heyrcg_raw"
