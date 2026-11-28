@@ -14,3 +14,5 @@ INITIAL_WATERMARK_AT = "2024-03-28 00:00:00"
 FIRST_VALID_FROM = "1900-01-01 00:00:00"
 OPEN_VALID_TO = "9999-12-31 00:00:00"
 EXTRACT_DATE = "2024-03-28"
+
+RAW_LINEAGE_COLUMNS = ("batch_id", "source_file", "source_row_no", "loaded_at")
