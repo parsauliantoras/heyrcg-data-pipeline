@@ -1,6 +1,8 @@
 """Run SQL files against DuckDB with config values passed as DuckDB variables."""
 
+import contextlib
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 
 import duckdb
@@ -32,3 +34,15 @@ class SqlRunner:
         for sql_path in sql_paths:
             self.run_file(sql_path)
         return sql_paths
+
+
+@contextlib.contextmanager
+def transaction(connection: duckdb.DuckDBPyConnection) -> Iterator[None]:
+    """Commit the block's statements together, or roll all of them back on any error."""
+    connection.execute("BEGIN TRANSACTION")
+    try:
+        yield
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise
+    connection.execute("COMMIT")

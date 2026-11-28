@@ -51,7 +51,8 @@ def land_file(
     connection.execute(f"DELETE FROM raw.{source_table} WHERE batch_id = $batch_id", {"batch_id": batch_id})
     connection.execute(
         f"INSERT INTO raw.{source_table} ({column_list}) "
-        f"SELECT {select_list}, $batch_id, $source_file, CAST(rowid + 1 AS INTEGER), current_localtimestamp() "
+        f"SELECT {select_list}, $batch_id, $source_file, "
+        "CAST(rowid - (SELECT min(rowid) FROM landing_file) + 1 AS INTEGER), current_localtimestamp() "
         "FROM landing_file ORDER BY rowid",
         {"batch_id": batch_id, "source_file": csv_path.name},
     )
