@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-11-28
+- Removed `scripts/load_raw_mysql.py` (local MySQL browse helper, not part of the pipeline; DBeaver opens the DuckDB file directly).
 - Revenue now from source totals after discount, per-row `is_discount_in_source_total`, no inferred FX; FX seed removed; 38 non-IDR missing totals flagged `revenue_missing_no_fx` (1f4ddca, [ADR-0005](adr/0005-revenue-from-source-totals-no-inferred-fx.md)).
 - Hiring team answers applied as config defaults: revenue after discount, split per night, F&B per staying guest, POS rows after the extract kept (a2bab10).
 - Verifier fixes: MERGE `RETURNING` actions checked against planned outcomes (check 07), customer text 'Unknown' not NULL, unmapped payment method logged (83e3948).

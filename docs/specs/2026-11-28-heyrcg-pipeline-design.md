@@ -30,8 +30,7 @@ down with its evidence, and every edge case must be visible in data
 - An engine abstraction layer. The SQL is DuckDB SQL; Part 4 explains the
   Snowflake/Fabric port. (Engineering value "ports and adapters" is applied only
   at real boundaries; the warehouse is not swapped in this project.)
-- MySQL. The local MySQL instance (`127.0.0.1:3307`, schema `heyrcg_raw`) stays
-  only for ad-hoc browsing in DBeaver.
+- MySQL (only used during profiling to browse the raw CSVs; not part of the repo).
 - Bonus marketing mart (`dim_campaign`, `fact_marketing_daily`) — only after the
   core is done; marketing CSV is landed in raw only.
 
@@ -98,7 +97,6 @@ warehouse/heyrcg.duckdb   (git-ignored)
 ```
 
 The 6 CSVs move from the project root into `data/` (owner approved).
-`scripts/load_raw_mysql.py` is updated to read from `data/`.
 
 Commands:
 - `uv run heyrcg initial` — reset DB; create meta; land initial CSVs
