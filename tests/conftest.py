@@ -1,0 +1,53 @@
+"""Shared fixtures: DuckDB warehouses with schemas created, batches landed and staged."""
+
+import duckdb
+import pytest
+
+from heyrcg import config, constants, landing, runner
+
+
+def create_warehouse(database_path) -> duckdb.DuckDBPyConnection:
+    """Open a DuckDB file and create the meta and raw tables."""
+    connection = duckdb.connect(str(database_path))
+    sql_runner = runner.SqlRunner(connection)
+    sql_runner.run_directory(constants.SQL_DIR / "00_meta")
+    sql_runner.run_directory(constants.SQL_DIR / "10_raw")
+    return connection
+
+
+def stage_batch(connection, batch_id, batch_extract_date, csv_paths) -> None:
+    """Land the given files for one batch and run the staging SQL on it."""
+    for source_table, csv_path in csv_paths.items():
+        landing.land_file(connection, batch_id, source_table, csv_path)
+    sql_runner = runner.SqlRunner(connection)
+    sql_runner.set_variables(config.PipelineConfig().to_sql_variables())
+    sql_runner.set_variables(
+        {
+            "batch_id": batch_id,
+            "batch_extract_date": batch_extract_date,
+            "seeds_dir": str(constants.SEEDS_DIR),
+        }
+    )
+    sql_runner.run_directory(constants.SQL_DIR / "20_staging")
+
+
+@pytest.fixture(scope="module")
+def staged_initial(tmp_path_factory):
+    """Warehouse with the initial batch landed and staged."""
+    database_path = tmp_path_factory.mktemp("staged_initial") / "warehouse.duckdb"
+    connection = create_warehouse(database_path)
+    initial_files = landing.discover_initial_files(constants.DATA_INITIAL_DIR)
+    stage_batch(connection, constants.INITIAL_BATCH_ID, constants.EXTRACT_DATE, initial_files)
+    yield connection
+    connection.close()
+
+
+@pytest.fixture(scope="module")
+def staged_delta(tmp_path_factory):
+    """Warehouse with the 2024-04-01 delta batch landed and staged (no initial load)."""
+    database_path = tmp_path_factory.mktemp("staged_delta") / "warehouse.duckdb"
+    connection = create_warehouse(database_path)
+    delta_files = landing.discover_delta_files(constants.DATA_DELTA_DIR, "2024-04-01")
+    stage_batch(connection, "2024-04-01", "2024-04-01", delta_files)
+    yield connection
+    connection.close()
