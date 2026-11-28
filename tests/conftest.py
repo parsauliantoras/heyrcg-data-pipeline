@@ -51,3 +51,23 @@ def staged_delta(tmp_path_factory):
     stage_batch(connection, "2024-04-01", "2024-04-01", delta_files)
     yield connection
     connection.close()
+
+
+def build_initial_dimensions(connection) -> None:
+    """Run the dimension SQL files of the initial mart build."""
+    sql_runner = runner.SqlRunner(connection)
+    dimension_files = sorted((constants.SQL_DIR / "30_mart").glob("0[1-4]_*.sql"))
+    for sql_path in dimension_files:
+        sql_runner.run_file(sql_path)
+
+
+@pytest.fixture(scope="module")
+def dimensions_initial(tmp_path_factory):
+    """Warehouse with the initial batch staged and the initial dimensions built."""
+    database_path = tmp_path_factory.mktemp("dimensions_initial") / "warehouse.duckdb"
+    connection = create_warehouse(database_path)
+    initial_files = landing.discover_initial_files(constants.DATA_INITIAL_DIR)
+    stage_batch(connection, constants.INITIAL_BATCH_ID, constants.EXTRACT_DATE, initial_files)
+    build_initial_dimensions(connection)
+    yield connection
+    connection.close()
