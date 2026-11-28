@@ -1,0 +1,8 @@
+warehouse/
+.venv/
+__pycache__/
+.pytest_cache/
+.mysql.cnf
+.superpowers/
+*.pyc
+.DS_Store
