@@ -7,6 +7,7 @@ SELECT
   FBS.booking_id,
   CASE
     WHEN FBK.booking_id IS NULL THEN 'inserted'
+    WHEN FBS.row_hash IS NOT DISTINCT FROM FBK.row_hash AND FBS.source_updated_at > FBK.source_updated_at THEN 'refreshed'
     WHEN FBS.row_hash IS NOT DISTINCT FROM FBK.row_hash THEN 'skipped_unchanged'
     WHEN FBS.source_updated_at > FBK.source_updated_at THEN 'updated'
     ELSE 'skipped_stale'
@@ -86,4 +87,9 @@ WHEN NOT MATCHED THEN INSERT (
   FBS.fx_rate, FBS.source_revenue_idr_amount, FBS.gross_room_revenue_idr_amount, FBS.net_room_revenue_idr_amount,
   FBS.revenue_idr_amount, FBS.recognised_revenue_idr_amount, FBS.is_revenue_imputed, FBS.is_checkout_repaired,
   FBS.row_hash, FBS.batch_id, current_localtimestamp(), current_localtimestamp()
-);
+)
+-- What the MERGE really did; the pipeline stores it in stg.merge_actions and check 07 compares it with
+-- stg.merge_outcome, so a wrong guard fails the batch instead of being reported as planned.
+RETURNING
+  merge_action,
+  booking_id;

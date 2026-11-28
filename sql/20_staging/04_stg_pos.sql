@@ -79,6 +79,7 @@ SELECT
   PWD.source_item_name,
   COALESCE(SPM.category, PWD.source_category) AS category,
   PWD.source_category,
+  PWD.source_payment_method,
   COALESCE(SPY.payment_method, 'Unknown') AS payment_method,
 
   -- Amounts
@@ -92,6 +93,7 @@ SELECT
   PWD.source_hotel_name IS NULL AND OHM.hotel_name IS NOT NULL AS is_hotel_from_outlet,
   COALESCE(OHM.num_hotels, 0) > 1 AS is_outlet_hotel_conflict,
   SPM.product_id IS NULL AS is_product_unmapped,
+  SPY.payment_method IS NULL AND PWD.source_payment_method IS NOT NULL AS is_payment_method_unmapped,
   SPM.category IS NOT NULL AND PWD.source_category IS NOT NULL AND SPM.category <> PWD.source_category AS is_category_mismatch,
   PWD.pos_transaction_id IS NULL OR PWD.transaction_date IS NULL AS is_rejected,
   -- Rejected rows are ranked apart, so an unusable row never hides a valid one.
@@ -189,4 +191,9 @@ UNION ALL
 SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
   'category_mismatch', 'flagged', 'source category ' || PTY.source_category || ' differs from product category ' || PTY.category
 FROM stg.pos_typed AS PTY
-WHERE PTY.is_category_mismatch AND PTY.version_rank = 1 AND NOT PTY.is_rejected;
+WHERE PTY.is_category_mismatch AND PTY.version_rank = 1 AND NOT PTY.is_rejected
+UNION ALL
+SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
+  'unmapped_payment_method', 'flagged', 'payment method not in seeds/payment_method_map.csv: ' || PTY.source_payment_method
+FROM stg.pos_typed AS PTY
+WHERE PTY.is_payment_method_unmapped AND PTY.version_rank = 1 AND NOT PTY.is_rejected;

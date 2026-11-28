@@ -25,11 +25,12 @@ CREATE OR REPLACE TABLE mart.dim_customer (
 );
 
 INSERT INTO mart.dim_customer (
-  customer_sk, customer_id, loyalty_tier, valid_from, valid_to, is_current, version_no, is_inferred,
-  source_updated_at, batch_id
+  customer_sk, customer_id, loyalty_tier, full_name, email, is_email_valid, phone, city, nationality,
+  valid_from, valid_to, is_current, version_no, is_inferred, source_updated_at, batch_id
 )
 VALUES (
-  -1, 'UNKNOWN', 'Unknown', CAST(getvariable('first_valid_from') AS TIMESTAMP),
+  -1, 'UNKNOWN', 'Unknown', 'Unknown', 'Unknown', FALSE, 'Unknown', 'Unknown', 'Unknown',
+  CAST(getvariable('first_valid_from') AS TIMESTAMP),
   CAST(getvariable('open_valid_to') AS TIMESTAMP), TRUE, 1, FALSE,
   CAST(getvariable('initial_watermark_at') AS TIMESTAMP), getvariable('batch_id')
 );

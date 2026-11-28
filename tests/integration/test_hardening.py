@@ -21,6 +21,11 @@ Test Classes and Methods:
         - test_rebuild_from_missing_files_raises:      rebuild --from with no files -> error
         - test_cli_check_detects_current_mismatch:     `heyrcg check` on a fresh session still fails a bad row
         - test_reconciliation_shows_all_rejected_batch: a batch with every row rejected is still reported
+    TestVerifierFindings:
+        - test_merge_actions_come_from_returning:      run_log and stg.merge_actions hold what the MERGE did
+        - test_dim_customer_text_never_null:           text attributes are 'Unknown', never NULL
+        - test_unmapped_payment_method_flagged:        an unknown payment spelling writes a dq_issue
+        - test_new_entity_file_in_applied_batch_refused: adding a file to an applied batch is a conflict
     TestFailureSafety:
         - test_failed_initial_keeps_previous_warehouse: a failed re-run of initial changes nothing
         - test_rebuild_failure_writes_failed_run_log:  rebuild logs a failed run
@@ -267,6 +272,66 @@ class TestOperatorErrors:
             "WHERE batch_id = '2024-04-02' AND source_table = 'bookings'"
         ).fetchone()
         assert row == (1, 0, 1, True)
+
+
+class TestVerifierFindings:
+    def test_merge_actions_come_from_returning(self, initial_warehouse):
+        # Act
+        summary = pipeline.run_incremental(initial_warehouse, config.PipelineConfig(), "2024-04-01")
+
+        # Assert
+        actions = dict(
+            initial_warehouse.execute("SELECT merge_action, COUNT(*) FROM stg.merge_actions GROUP BY merge_action").fetchall()
+        )
+        assert actions == {"INSERT": 50, "UPDATE": 6}
+        assert summary.counts["bookings_merge_inserts"] == 50
+        assert summary.counts["bookings_merge_updates"] == 6
+
+    def test_dim_customer_text_never_null(self, initial_warehouse):
+        # Arrange
+        pipeline.run_incremental(initial_warehouse, config.PipelineConfig(), "2024-04-01")
+
+        # Act
+        row = initial_warehouse.execute(
+            "SELECT COUNT(*) FILTER (WHERE full_name IS NULL OR email IS NULL OR phone IS NULL OR city IS NULL "
+            "OR nationality IS NULL) FROM mart.dim_customer"
+        ).fetchone()
+        unknown_member = initial_warehouse.execute(
+            "SELECT full_name, city FROM mart.dim_customer WHERE customer_sk = -1"
+        ).fetchone()
+
+        # Assert
+        assert row == (0,)
+        assert unknown_member == ("Unknown", "Unknown")
+
+    def test_unmapped_payment_method_flagged(self, initial_warehouse, tmp_path):
+        # Arrange
+        _write_batch(tmp_path, "2024-04-02")
+        pos_header = "pos_transaction_id,outlet_name,hotel_name,transaction_date,customer_id,item_name,category,quantity,unit_price,total_amount,payment_method,staff_id"
+        (tmp_path / "delta_pos_transactions_2024-04-02.csv").write_text(
+            pos_header + "\nPOS-900001,Alaya Cafe,Alaya Ubud,2024-04-02,CUST00017,Coffee,Beverage,1,45000,45000,Bitcoin,S1\n",
+            encoding="utf-8",
+        )
+
+        # Act
+        pipeline.run_incremental(initial_warehouse, config.PipelineConfig(), "2024-04-02", tmp_path)
+
+        # Assert
+        num_flagged = _fetch_scalar(
+            initial_warehouse,
+            "SELECT COUNT(*) FROM meta.dq_issue WHERE rule_code = 'unmapped_payment_method' AND business_key = 'POS-900001'",
+        )
+        assert num_flagged == 1
+
+    def test_new_entity_file_in_applied_batch_refused(self, initial_warehouse, tmp_path):
+        # Arrange
+        _apply(initial_warehouse, tmp_path, "2024-04-02", [_booking()])
+        pos_header = "pos_transaction_id,outlet_name,hotel_name,transaction_date,customer_id,item_name,category,quantity,unit_price,total_amount,payment_method,staff_id"
+        (tmp_path / "delta_pos_transactions_2024-04-02.csv").write_text(pos_header + "\n", encoding="utf-8")
+
+        # Act / Assert
+        with pytest.raises(pipeline.BatchConflictError, match="pos_transactions"):
+            pipeline.run_incremental(initial_warehouse, config.PipelineConfig(), "2024-04-02", tmp_path)
 
 
 class TestFailureSafety:

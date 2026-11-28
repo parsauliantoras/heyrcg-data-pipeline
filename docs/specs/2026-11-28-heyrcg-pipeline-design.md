@@ -310,7 +310,10 @@ happen only when `row_hash` differs, so a re-run leaves audit columns unchanged.
 - `WHEN NOT MATCHED THEN INSERT`
 - Rows not newer than target and with a different hash → `dq_issue stale_update`
   (BKG-00012). Same timestamp and same hash → silent replay, no `dq_issue`.
-- `RETURNING merge_action` → counts into `run_log`.
+- A newer row with the same hash only moves `source_updated_at` forward (outcome `refreshed`), so an older row
+  arriving later is stale instead of overwriting it (final review).
+- `RETURNING merge_action` → `stg.merge_actions` → counts into `run_log`; blocking check 07 compares them with
+  the planned outcomes (verifier).
 - Out-of-order booking files are safe by this per-row rule.
 
 ### 7.4 Customer SCD2 — one split rule

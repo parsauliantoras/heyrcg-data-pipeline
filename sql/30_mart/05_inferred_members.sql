@@ -28,7 +28,8 @@ WHERE
   );
 
 INSERT INTO mart.dim_customer (
-  customer_id, loyalty_tier, valid_from, valid_to, is_current, version_no, is_inferred, source_updated_at, batch_id
+  customer_id, loyalty_tier, full_name, email, is_email_valid, phone, city, nationality,
+  valid_from, valid_to, is_current, version_no, is_inferred, source_updated_at, batch_id
 )
 WITH orphan_customer_ids AS (
   SELECT STB.customer_id FROM stg.bookings AS STB WHERE STB.customer_id IS NOT NULL
@@ -39,6 +40,12 @@ WITH orphan_customer_ids AS (
 SELECT
   OCI.customer_id,
   'Unknown' AS loyalty_tier,
+  'Unknown' AS full_name,
+  'Unknown' AS email,
+  FALSE AS is_email_valid,
+  'Unknown' AS phone,
+  'Unknown' AS city,
+  'Unknown' AS nationality,
   CAST(getvariable('first_valid_from') AS TIMESTAMP) AS valid_from,
   CAST(getvariable('open_valid_to') AS TIMESTAMP) AS valid_to,
   TRUE AS is_current,

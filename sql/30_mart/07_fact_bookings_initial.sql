@@ -39,10 +39,17 @@ ORDER BY
 
 ALTER TABLE mart.fact_bookings ADD PRIMARY KEY (booking_id);
 
--- Outcome per staged booking, read by the merge-count balance check.
+-- Planned outcome and performed action per staged booking, read by the merge-count balance check.
 CREATE OR REPLACE TABLE stg.merge_outcome AS
 SELECT
   STB.booking_id,
   'inserted' AS merge_outcome
+FROM
+  stg.bookings AS STB;
+
+CREATE OR REPLACE TABLE stg.merge_actions AS
+SELECT
+  'INSERT' AS merge_action,
+  STB.booking_id
 FROM
   stg.bookings AS STB;

@@ -130,6 +130,10 @@ class TestChecks:
                 "07_merge_count_balance",
             ),
             (
+                "INSERT INTO stg.merge_actions VALUES ('UPDATE', 'BKG-00001')",
+                "07_merge_count_balance",
+            ),
+            (
                 "UPDATE mart.dim_customer SET loyalty_tier = 'Diamond' WHERE customer_id = 'CUST00001'",
                 "05_loyalty_tier_accepted",
             ),

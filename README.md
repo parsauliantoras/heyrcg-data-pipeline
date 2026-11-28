@@ -14,7 +14,7 @@ Needs only [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.12+ and Duck
 ```bash
 uv run heyrcg initial                          # reset warehouse, load the initial files (data/initial/)
 uv run heyrcg incremental --batch 2024-04-01   # apply data/delta/delta_*_2024-04-01.csv
-uv run pytest                                  # 103 tests, about 13 s
+uv run pytest                                  # 122 tests, about 17 s
 ```
 
 Other commands: `uv run heyrcg check` (blocking data checks), `uv run heyrcg rebuild [--from <batch>]`
@@ -26,7 +26,7 @@ in DBeaver (DuckDB driver). Report views read their settings from `meta.report_c
 | `initial` | 0.48 s, peak RSS 196 MB | 30 s, 1 GB |
 | `incremental` | 0.09 s | 10 s |
 | DuckDB file after both | 23.9 MB | 100 MB |
-| full test suite | 13 s | 120 s |
+| full test suite | 17 s | 120 s |
 
 ## 2. Architecture
 
@@ -102,7 +102,8 @@ Naming: snake_case, suffixes `_id`, `_date`, `_at`, `_amount`, `_percentage`, `n
 - **Audit**: `created_at`, `updated_at` (pipeline time) and `batch_id` on every table. Rows are updated only when their
   content hash changes, so a rerun leaves audit columns alone (tested).
 
-**Null strategy.** Foreign keys are never NULL (`-1` or an inferred member). Dimension text attributes use `'Unknown'`.
+**Null strategy.** Foreign keys are never NULL (`-1` or an inferred member). Dimension text attributes use `'Unknown'`
+(set at the customer staging output, so the SCD1 change test compares like with like).
 **Measures stay NULL when unknown, never 0** — the one exception is `recognised_revenue_idr_amount`, which is defined as 0
 for statuses that do not earn revenue. Every imputed value has an `is_*_imputed` flag. Boolean NULL means unknown.
 
@@ -123,7 +124,10 @@ One transaction per batch (`heyrcg incremental --batch 2024-04-01`):
    version it is a late file. SCD1 attributes are written only when the row is newer than what is stored.
 4. Inferred members for orphan customer ids.
 5. **`fact_bookings` MERGE** on `booking_id`: update only when the source is **newer** and its **content differs**;
-   insert new ids. Each staged booking gets one outcome (inserted / updated / skipped_stale / skipped_unchanged).
+   insert new ids. A newer row with the same content only moves `source_updated_at` forward, so an older row that
+   arrives later cannot overwrite it. Each staged booking gets one planned outcome (inserted / updated / refreshed /
+   skipped_stale / skipped_unchanged); the MERGE's own `RETURNING merge_action` is stored in `stg.merge_actions`, and a
+   blocking check fails the batch if what the MERGE did differs from the plan.
 6. **Re-key** facts inside each new SCD2 window (bookings by created date, POS by transaction date).
 7. Report snapshot, **blocking checks** (any failure rolls back everything, watermark included), then the watermark moves.
 
@@ -201,7 +205,7 @@ check in during April or later. If cancelled bookings were counted at their stor
 - **Blocking, after the mart changes** (`sql/90_checks`, run inside the batch transaction): every fact key resolves;
   SCD2 has no overlapping versions and exactly one current version; `loyalty_tier` holds accepted values; the MERGE source
   has one row per key (DuckDB applies one of several matching source rows without an error — measured); every staged
-  booking has exactly one merge outcome. Key uniqueness is enforced by PRIMARY KEY constraints. A failure rolls back the
+  booking has exactly one planned outcome and the MERGE's `RETURNING` actions match it. Key uniqueness is enforced by PRIMARY KEY constraints. A failure rolls back the
   batch and leaves the watermark where it was (tested).
 - **Unit and integration tests** (`tests/`): exact expected counts from the real files, plus YAML scenarios for late files.
 
@@ -311,11 +315,12 @@ Claude Code (Anthropic) was used throughout, under my direction:
   **SCD2 split in place** for late files (after asking for its cost at scale to be measured, §10.1), Unknown tier opens a
   version, and the watermark comparing every row. Each design section was reviewed by a separate reviewer agent before I
   approved it.
-- **Code:** written test-first (103 tests). Tests that guard important behaviour were also shown to fail on purpose.
+- **Code:** written test-first (122 tests). Tests that guard important behaviour were also shown to fail on purpose.
   I reviewed the code and can walk through each step.
 - **Checks on the AI's work:** expected numbers in the tests were cross-checked against the raw files. Two mistakes made
   during the work were caught by tests — dq rows that changed on a rerun, and a reconciliation that was wrong after the merge —
-  and both are fixed with regression tests.
+  and both are fixed with regression tests. Three independent review agents (spec verifier, standards reviewer, code
+  reviewer) then checked the branch; their 18 findings were fixed with a failing test first (`tests/integration/test_hardening.py`).
 
 ## 12. How to add a source
 

@@ -150,7 +150,11 @@ def _apply_batch_from_raw(
     """Stage an already landed batch and apply it: SCD2, MERGE, reports, checks, watermarks."""
     _set_batch_variables(sql_runner, pipeline_config, batch_id, parse_batch_extract_date(batch_id))
     sql_runner.run_directory(constants.SQL_DIR / "20_staging")
-    for relative_path in constants.FACT_SOURCE_SQL_FILES + constants.INCREMENTAL_SQL_FILES:
+    for relative_path in constants.FACT_SOURCE_SQL_FILES + constants.INCREMENTAL_SQL_FILES_BEFORE_MERGE:
+        sql_runner.run_file(constants.SQL_DIR / relative_path)
+    merge_actions = sql_runner.run_file_returning(constants.SQL_DIR / constants.BOOKINGS_MERGE_SQL_FILE)
+    _store_merge_actions(connection, merge_actions)
+    for relative_path in constants.INCREMENTAL_SQL_FILES_AFTER_MERGE:
         sql_runner.run_file(constants.SQL_DIR / relative_path)
     sql_runner.set_variables({"snapshot_name": f"after_{batch_id}"})
     sql_runner.run_directory(constants.SQL_DIR / "50_reports")
@@ -224,7 +228,7 @@ def _assert_batch_not_conflicting(
     changed_tables = [
         source_table
         for source_table, checksum in new_checksums.items()
-        if source_table in landed_checksums and landed_checksums[source_table] != checksum
+        if landed_checksums and landed_checksums.get(source_table) != checksum
     ]
     if changed_tables:
         raise BatchConflictError(
@@ -233,10 +237,20 @@ def _assert_batch_not_conflicting(
         )
 
 
+def _store_merge_actions(connection: duckdb.DuckDBPyConnection, merge_actions: list[tuple]) -> None:
+    """Keep the MERGE's RETURNING rows (action, booking_id) in stg.merge_actions for check 07 and run_log."""
+    connection.execute("CREATE OR REPLACE TABLE stg.merge_actions (merge_action VARCHAR, booking_id VARCHAR)")
+    if merge_actions:
+        connection.executemany("INSERT INTO stg.merge_actions VALUES (?, ?)", merge_actions)
+
+
 def _collect_incremental_counts(connection: duckdb.DuckDBPyConnection, batch_id: str) -> dict[str, int]:
     """Gather the batch's merge outcomes, dedup and SCD2 counts."""
     outcome_counts = dict(
         connection.execute("SELECT merge_outcome, COUNT(*) FROM stg.merge_outcome GROUP BY merge_outcome").fetchall()
+    )
+    action_counts = dict(
+        connection.execute("SELECT merge_action, COUNT(*) FROM stg.merge_actions GROUP BY merge_action").fetchall()
     )
     num_deduplicated = connection.execute(
         "SELECT COUNT(*) FROM meta.dq_issue WHERE batch_id = $batch_id AND rule_code = 'booking_deduplicated'",
@@ -252,6 +266,9 @@ def _collect_incremental_counts(connection: duckdb.DuckDBPyConnection, batch_id:
         "bookings_updated": outcome_counts.get("updated", 0),
         "bookings_skipped_stale": outcome_counts.get("skipped_stale", 0),
         "bookings_skipped_unchanged": outcome_counts.get("skipped_unchanged", 0),
+        "bookings_refreshed": outcome_counts.get("refreshed", 0),
+        "bookings_merge_inserts": action_counts.get("INSERT", 0),
+        "bookings_merge_updates": action_counts.get("UPDATE", 0),
         "bookings_deduplicated": num_deduplicated,
         **scd2_counts,
         "facts_rekeyed": num_facts_rekeyed,

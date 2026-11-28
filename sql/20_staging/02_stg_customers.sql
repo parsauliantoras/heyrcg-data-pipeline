@@ -67,13 +67,13 @@ SELECT
   CTY.joined_date,
   CTY.source_updated_at,
 
-  -- Descriptive Attributes
-  CTY.full_name,
-  CTY.email,
+  -- Descriptive Attributes (null strategy: missing text is 'Unknown', docs/specs §6)
+  COALESCE(CTY.full_name, 'Unknown') AS full_name,
+  COALESCE(CTY.email, 'Unknown') AS email,
   CTY.is_email_valid,
-  CTY.phone,
-  CTY.city,
-  CTY.nationality,
+  COALESCE(CTY.phone, 'Unknown') AS phone,
+  COALESCE(CTY.city, 'Unknown') AS city,
+  COALESCE(CTY.nationality, 'Unknown') AS nationality,
   CTY.loyalty_tier,
 
   -- Lineage

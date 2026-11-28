@@ -64,7 +64,8 @@ class TestBudgets:
             capture_output=True,
             check=False,
         )
-        peak_rss_bytes = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        rss_unit_bytes = 1 if sys.platform == "darwin" else 1024
+        peak_rss_bytes = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * rss_unit_bytes
 
         # Assert
         assert completed.returncode == 0

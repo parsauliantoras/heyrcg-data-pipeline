@@ -28,6 +28,13 @@ class SqlRunner:
         sql_text = sql_path.read_text(encoding="utf-8")
         self.connection.execute(sql_text)
 
+    def run_file_returning(self, sql_path: Path) -> list[tuple]:
+        """Execute one SQL file and return the rows of its last statement."""
+        LOGGER.info("running %s", sql_path.name)
+        sql_text = sql_path.read_text(encoding="utf-8")
+        returned_rows = self.connection.execute(sql_text).fetchall()
+        return returned_rows
+
     def run_directory(self, directory: Path) -> list[Path]:
         """Execute every .sql file in the directory, sorted by name."""
         sql_paths = sorted(directory.glob("*.sql"))

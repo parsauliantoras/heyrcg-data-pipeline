@@ -170,7 +170,7 @@ class TestStagingCustomersInitial:
         # Act
         num_untidy = _fetch_scalar(
             staged_initial,
-            "SELECT COUNT(*) FROM stg.customers WHERE email <> lower(trim(email))",
+            "SELECT COUNT(*) FROM stg.customers WHERE email <> lower(trim(email)) AND email <> 'Unknown'",
         )
 
         # Assert
