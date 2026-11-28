@@ -41,3 +41,19 @@ SELECT
   STM.loyalty_tier
 FROM
   read_csv(getvariable('seeds_dir') || '/tier_map.csv', all_varchar = true) AS STM;
+
+CREATE OR REPLACE TABLE stg.seed_product_map AS
+SELECT
+  lower(trim(SPM.source_value)) AS source_value,
+  SPM.product_id,
+  SPM.product_name,
+  SPM.category
+FROM
+  read_csv(getvariable('seeds_dir') || '/product_map.csv', all_varchar = true) AS SPM;
+
+CREATE OR REPLACE TABLE stg.seed_payment_method_map AS
+SELECT
+  lower(trim(SPY.source_value)) AS source_value,
+  SPY.payment_method
+FROM
+  read_csv(getvariable('seeds_dir') || '/payment_method_map.csv', all_varchar = true) AS SPY;

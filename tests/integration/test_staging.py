@@ -223,3 +223,122 @@ class TestStagingCustomersDelta:
 
         # Assert
         assert row == ("Platinum", "2024-03-31 18:10:00")
+
+
+class TestStagingPosInitial:
+    def test_stg_pos_row_count(self, staged_initial):
+        # Act
+        row = staged_initial.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT pos_transaction_id) FROM stg.pos_transactions"
+        ).fetchone()
+
+        # Assert
+        assert row == (11719, 11719)
+        assert _fetch_dq_count(staged_initial, "initial", "pos_deduplicated") == 340
+        assert _fetch_dq_count(staged_initial, "initial", "pos_unparsable_date") == 0
+
+    def test_stg_pos_date_range(self, staged_initial):
+        # Act
+        row = staged_initial.execute(
+            "SELECT CAST(min(transaction_date) AS VARCHAR), CAST(max(transaction_date) AS VARCHAR) "
+            "FROM stg.pos_transactions"
+        ).fetchone()
+
+        # Assert
+        assert row == ("2024-01-01", "2024-03-31")
+
+    def test_stg_pos_month_first_dash(self, staged_initial):
+        # Act
+        transaction_date = _fetch_scalar(
+            staged_initial,
+            "SELECT CAST(transaction_date AS VARCHAR) FROM stg.pos_transactions WHERE pos_transaction_id = 'POS-001498'",
+        )
+
+        # Assert
+        assert transaction_date == "2024-01-13"
+
+    def test_stg_pos_amount_clean(self, staged_initial):
+        # Act
+        total_amount = _fetch_scalar(
+            staged_initial,
+            "SELECT total_amount_idr FROM stg.pos_transactions WHERE pos_transaction_id = 'POS-000004'",
+        )
+        num_null_totals = _fetch_scalar(
+            staged_initial, "SELECT COUNT(*) FROM stg.pos_transactions WHERE total_amount_idr IS NULL"
+        )
+
+        # Assert
+        assert total_amount == 220000
+        assert num_null_totals == 0
+
+    def test_stg_pos_hotel_filled(self, staged_initial):
+        # Act
+        num_missing_hotel = _fetch_scalar(
+            staged_initial, "SELECT COUNT(*) FROM stg.pos_transactions WHERE hotel_id IS NULL"
+        )
+
+        # Assert
+        assert num_missing_hotel == 0
+
+    def test_stg_pos_products_mapped(self, staged_initial):
+        # Act
+        num_products = _fetch_scalar(staged_initial, "SELECT COUNT(DISTINCT product_id) FROM stg.pos_transactions")
+
+        # Assert
+        assert num_products == 15
+        assert _fetch_dq_count(staged_initial, "initial", "unmapped_product") == 0
+
+    def test_stg_pos_unit_price_filled(self, staged_initial):
+        # Act
+        num_mismatch = _fetch_scalar(
+            staged_initial,
+            "SELECT COUNT(*) FROM stg.pos_transactions WHERE unit_price_amount * quantity <> total_amount_idr",
+        )
+
+        # Assert
+        assert num_mismatch == 0
+
+    def test_stg_pos_payment_methods(self, staged_initial):
+        # Act
+        payment_methods = _fetch_scalar(
+            staged_initial, "SELECT list(DISTINCT payment_method ORDER BY payment_method) FROM stg.pos_transactions"
+        )
+
+        # Assert
+        assert payment_methods == ["Cash", "Credit Card", "Dana", "GoPay", "OVO"]
+
+    def test_stg_pos_after_extract_count(self, staged_initial):
+        # Act
+        num_after_extract = _fetch_scalar(
+            staged_initial, "SELECT COUNT(*) FROM stg.pos_transactions WHERE is_after_extract"
+        )
+        num_dated_after_28 = _fetch_scalar(
+            staged_initial,
+            "SELECT COUNT(*) FROM stg.pos_transactions WHERE transaction_date > DATE '2024-03-28'",
+        )
+
+        # Assert
+        assert num_dated_after_28 == 424
+        assert num_after_extract == 579
+
+
+class TestReconciliation:
+    def test_reconciliation_balanced_initial(self, staged_initial):
+        # Act
+        rows = staged_initial.execute(
+            "SELECT source_table, num_raw, is_balanced FROM meta.v_batch_reconciliation WHERE batch_id = 'initial'"
+        ).fetchall()
+
+        # Assert
+        assert {row[0] for row in rows} == {"bookings", "customers", "pos_transactions"}
+        assert all(row[1] > 0 and row[2] for row in rows)
+
+    def test_reconciliation_balanced_delta(self, staged_delta):
+        # Act
+        rows = staged_delta.execute(
+            "SELECT source_table, num_raw, is_balanced FROM meta.v_batch_reconciliation WHERE batch_id = '2024-04-01'"
+        ).fetchall()
+
+        # Assert
+        assert {row[0] for row in rows} == {"bookings", "customers"}
+        assert all(row[1] > 0 and row[2] for row in rows)
