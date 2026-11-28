@@ -50,3 +50,15 @@ CREATE TABLE IF NOT EXISTS meta.report_snapshot (
   total_revenue_idr_amount DECIMAL(18, 2),
   created_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
 );
+
+CREATE TABLE IF NOT EXISTS meta.batch_reconciliation (
+  batch_id VARCHAR NOT NULL,
+  source_table VARCHAR NOT NULL,
+  num_raw INTEGER NOT NULL,
+  num_staged INTEGER NOT NULL,
+  num_rejected INTEGER NOT NULL,
+  num_deduplicated INTEGER NOT NULL,
+  is_balanced BOOLEAN NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp(),
+  PRIMARY KEY (batch_id, source_table)
+);

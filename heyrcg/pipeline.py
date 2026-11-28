@@ -34,13 +34,13 @@ def run_initial(connection: duckdb.DuckDBPyConnection, pipeline_config: config.P
     """Reset the warehouse and build raw, staging and mart from the initial files in one transaction."""
     started_at = datetime.datetime.now()
     sql_runner = runner.SqlRunner(connection)
-    _reset_warehouse(connection, sql_runner)
     try:
         with runner.transaction(connection):
+            _reset_warehouse(connection, sql_runner)
             summary = _build_initial(connection, sql_runner, pipeline_config)
             _write_run_log(connection, summary, "succeeded", started_at)
     except Exception:
-        _write_run_log(connection, RunSummary(batch_id=constants.INITIAL_BATCH_ID, command="initial"), "failed", started_at)
+        _write_failed_run_log(connection, RunSummary(batch_id=constants.INITIAL_BATCH_ID, command="initial"), started_at)
         raise
     return summary
 
@@ -53,8 +53,11 @@ def run_incremental(
 ) -> RunSummary:
     """Apply one delta batch in one transaction: land, stage, SCD2, MERGE, check, advance watermarks."""
     started_at = datetime.datetime.now()
+    parse_batch_extract_date(batch_id)
     _assert_initial_load_exists(connection)
     delta_files = landing.discover_delta_files(delta_dir, batch_id)
+    if not delta_files:
+        raise FileNotFoundError(f"no delta_<entity>_{batch_id}.csv files in {delta_dir}")
     _assert_batch_not_conflicting(connection, batch_id, delta_files)
     sql_runner = runner.SqlRunner(connection)
     try:
@@ -62,7 +65,7 @@ def run_incremental(
             summary = _apply_batch(connection, sql_runner, pipeline_config, batch_id, delta_files)
             _write_run_log(connection, summary, "succeeded", started_at)
     except Exception:
-        _write_run_log(connection, RunSummary(batch_id=batch_id, command="incremental"), "failed", started_at)
+        _write_failed_run_log(connection, RunSummary(batch_id=batch_id, command="incremental"), started_at)
         raise
     return summary
 
@@ -80,19 +83,28 @@ def rebuild(
     started_at = datetime.datetime.now()
     _assert_initial_load_exists(connection)
     sql_runner = runner.SqlRunner(connection)
-    with runner.transaction(connection):
-        if from_batch_id:
-            _reland_batches_from(connection, from_batch_id, delta_dir)
-        delta_batch_ids = _list_landed_delta_batches(connection)
-        _reset_mart(connection, sql_runner)
-        initial_summary = _build_initial_from_raw(connection, sql_runner, pipeline_config)
-        batch_summaries = [
-            _apply_batch_from_raw(connection, sql_runner, pipeline_config, batch_id) for batch_id in delta_batch_ids
-        ]
-        summaries = [initial_summary, *batch_summaries]
-        for summary in summaries:
-            _write_run_log(connection, RunSummary(batch_id=summary.batch_id, command="rebuild", counts=summary.counts), "succeeded", started_at)
+    try:
+        with runner.transaction(connection):
+            summaries = _replay_all_batches(connection, sql_runner, pipeline_config, from_batch_id, delta_dir)
+            for summary in summaries:
+                rebuild_summary = RunSummary(batch_id=summary.batch_id, command="rebuild", counts=summary.counts)
+                _write_run_log(connection, rebuild_summary, "succeeded", started_at)
+    except Exception:
+        _write_failed_run_log(connection, RunSummary(batch_id=from_batch_id or "all", command="rebuild"), started_at)
+        raise
     return summaries
+
+
+def parse_batch_extract_date(batch_id: str) -> str:
+    """Return the YYYY-MM-DD extract date a batch id starts with, or raise ValueError."""
+    date_text = batch_id[:10]
+    try:
+        datetime.date.fromisoformat(date_text)
+    except ValueError as error:
+        raise ValueError(f"batch id {batch_id!r} must start with a date YYYY-MM-DD, e.g. 2024-04-01") from error
+    if len(date_text) != 10:
+        raise ValueError(f"batch id {batch_id!r} must start with a date YYYY-MM-DD, e.g. 2024-04-01")
+    return date_text
 
 
 def compute_table_fingerprint(
@@ -136,7 +148,7 @@ def _apply_batch_from_raw(
     batch_id: str,
 ) -> RunSummary:
     """Stage an already landed batch and apply it: SCD2, MERGE, reports, checks, watermarks."""
-    _set_batch_variables(sql_runner, pipeline_config, batch_id, batch_id[:10])
+    _set_batch_variables(sql_runner, pipeline_config, batch_id, parse_batch_extract_date(batch_id))
     sql_runner.run_directory(constants.SQL_DIR / "20_staging")
     for relative_path in constants.FACT_SOURCE_SQL_FILES + constants.INCREMENTAL_SQL_FILES:
         sql_runner.run_file(constants.SQL_DIR / relative_path)
@@ -247,13 +259,40 @@ def _collect_incremental_counts(connection: duckdb.DuckDBPyConnection, batch_id:
     return counts
 
 
+def _replay_all_batches(
+    connection: duckdb.DuckDBPyConnection,
+    sql_runner: runner.SqlRunner,
+    pipeline_config: config.PipelineConfig,
+    from_batch_id: str | None,
+    delta_dir: Path,
+) -> list[RunSummary]:
+    """Optionally re-land corrected files, then rebuild the mart from raw batch by batch."""
+    if from_batch_id:
+        _reland_batches_from(connection, from_batch_id, delta_dir)
+    delta_batch_ids = _list_landed_delta_batches(connection)
+    _reset_mart(connection, sql_runner)
+    initial_summary = _build_initial_from_raw(connection, sql_runner, pipeline_config)
+    batch_summaries = [
+        _apply_batch_from_raw(connection, sql_runner, pipeline_config, batch_id) for batch_id in delta_batch_ids
+    ]
+    summaries = [initial_summary, *batch_summaries]
+    return summaries
+
+
 def _reland_batches_from(connection: duckdb.DuckDBPyConnection, from_batch_id: str, delta_dir: Path) -> None:
     """Re-land the files of from_batch_id and every later landed batch found in delta_dir."""
+    if not landing.discover_delta_files(delta_dir, from_batch_id):
+        raise FileNotFoundError(f"no corrected delta files for batch {from_batch_id} in {delta_dir}")
     landed_batch_ids = _list_landed_delta_batches(connection)
-    batch_ids_to_reland = sorted({from_batch_id, *[batch_id for batch_id in landed_batch_ids if batch_id > from_batch_id]})
-    for batch_id in batch_ids_to_reland:
-        for source_table, csv_path in landing.discover_delta_files(delta_dir, batch_id).items():
-            landing.land_file(connection, batch_id, source_table, csv_path)
+    later_batch_ids = [batch_id for batch_id in landed_batch_ids if batch_id > from_batch_id]
+    for batch_id in sorted({from_batch_id, *later_batch_ids}):
+        _reland_batch(connection, batch_id, delta_dir)
+
+
+def _reland_batch(connection: duckdb.DuckDBPyConnection, batch_id: str, delta_dir: Path) -> None:
+    """Land every delta file of one batch found in delta_dir."""
+    for source_table, csv_path in landing.discover_delta_files(delta_dir, batch_id).items():
+        landing.land_file(connection, batch_id, source_table, csv_path)
 
 
 def _list_landed_delta_batches(connection: duckdb.DuckDBPyConnection) -> list[str]:
@@ -270,7 +309,7 @@ def _reset_mart(connection: duckdb.DuckDBPyConnection, sql_runner: runner.SqlRun
     """Drop staging and mart and clear derived metadata; raw and landed_file stay as the source of truth."""
     for schema_name in ("mart", "stg"):
         connection.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE")
-    for table_name in ("meta.watermark", "meta.dq_issue", "meta.report_snapshot"):
+    for table_name in ("meta.watermark", "meta.dq_issue", "meta.report_snapshot", "meta.batch_reconciliation"):
         connection.execute(f"DELETE FROM {table_name}")
     sql_runner.run_file(constants.SQL_DIR / "00_meta" / "01_schemas.sql")
 
@@ -300,6 +339,19 @@ def _count_rows(connection: duckdb.DuckDBPyConnection, table_name: str) -> int:
     """Return the row count of one table."""
     num_rows = connection.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[0]
     return num_rows
+
+
+def _write_failed_run_log(
+    connection: duckdb.DuckDBPyConnection,
+    summary: RunSummary,
+    started_at: datetime.datetime,
+) -> None:
+    """Log a failed run after rollback, when the run log table exists (a brand-new warehouse has none)."""
+    num_run_log_tables = connection.execute(
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'meta' AND table_name = 'run_log'"
+    ).fetchone()[0]
+    if num_run_log_tables:
+        _write_run_log(connection, summary, "failed", started_at)
 
 
 def _write_run_log(

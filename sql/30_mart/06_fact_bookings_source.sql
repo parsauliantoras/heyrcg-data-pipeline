@@ -14,6 +14,7 @@ SELECT
 
   -- Temporal
   STB.booking_created_at,
+  COALESCE(STB.booking_created_at, CAST(STB.check_in_date AS TIMESTAMP)) AS booking_as_of_at,
   STB.source_updated_at,
 
   -- Booking Attributes
@@ -39,15 +40,14 @@ SELECT
   STB.is_revenue_imputed,
   STB.is_checkout_repaired,
 
-  -- Change Detection (business columns only; surrogate keys are re-keyed separately)
-  md5(concat_ws('|',
+  -- Change Detection (business columns only; surrogate keys are re-keyed separately).
+  -- ROW(...) keeps each value in its position, NULLs included, so moving a value between columns is a change.
+  md5(CAST(ROW(
     STB.customer_id, STB.hotel_id, STB.check_in_date, STB.check_out_date, STB.booking_created_at,
     STB.room_type, STB.channel, STB.booking_source, STB.booking_status, STB.currency_code,
-    COALESCE(CAST(STB.is_loyalty_member AS VARCHAR), 'null'), STB.num_nights, STB.rate_per_night_amount,
-    COALESCE(CAST(STB.discount_percentage AS VARCHAR), 'null'), STB.fx_rate,
-    COALESCE(CAST(STB.source_revenue_idr_amount AS VARCHAR), 'null'), STB.revenue_idr_amount,
-    STB.recognised_revenue_idr_amount
-  )) AS row_hash,
+    STB.is_loyalty_member, STB.num_nights, STB.rate_per_night_amount, STB.discount_percentage, STB.fx_rate,
+    STB.source_revenue_idr_amount, STB.revenue_idr_amount, STB.recognised_revenue_idr_amount
+  ) AS VARCHAR)) AS row_hash,
 
   -- Lineage
   STB.batch_id
@@ -56,6 +56,7 @@ FROM
 LEFT JOIN
   mart.dim_customer AS DCU
   ON DCU.customer_id = STB.customer_id
+  -- Same as-of timestamp as booking_as_of_at, which the SCD2 re-key also uses.
   AND DCU.valid_from <= COALESCE(STB.booking_created_at, CAST(STB.check_in_date AS TIMESTAMP))
   AND COALESCE(STB.booking_created_at, CAST(STB.check_in_date AS TIMESTAMP)) < DCU.valid_to
 LEFT JOIN

@@ -84,7 +84,9 @@ FULL OUTER JOIN
   AND FRM.hotel_sk = RRM.hotel_sk
 INNER JOIN
   mart.dim_hotel AS DHO
-  ON DHO.hotel_sk = COALESCE(RRM.hotel_sk, FRM.hotel_sk);
+  ON DHO.hotel_sk = COALESCE(RRM.hotel_sk, FRM.hotel_sk)
+WHERE
+  COALESCE(RRM.month_start_date, FRM.month_start_date) IS NOT NULL;
 
 CREATE OR REPLACE VIEW mart.rpt_fnb_revenue_per_guest AS
 WITH fnb_lines AS (

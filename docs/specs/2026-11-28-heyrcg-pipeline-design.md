@@ -228,9 +228,10 @@ Columns: `customer_sk` (sequence), `customer_id`, `loyalty_tier`, SCD1 attribute
 + `-1`. SCD1. Outlet stays in the POS fact as a column.
 
 ### dim_date
-`date_key` (YYYYMMDD), calendar fields. Range **2023-10-01 to 2024-12-31**: wider
-than the brief's Q1–Q2 because `created_at` starts 2023-10-04 and some delta
-stays are in April or later. `-1` for out-of-range.
+`date_key` (YYYYMMDD), calendar fields. Range **2020-01-01 to 2030-12-31**: wider
+than the brief's Q1–Q2 because `created_at` starts 2023-10-04 and later deltas
+carry future stays; a narrower range made out-of-range dates fall back to `-1`
+and failed the report snapshot (final review). `-1` = unknown.
 
 ### dim_product (small bonus)
 15 products + category, from `product_map`.

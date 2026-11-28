@@ -92,8 +92,8 @@ Naming: snake_case, suffixes `_id`, `_date`, `_at`, `_amount`, `_percentage`, `n
   - **Inferred member** for a customer id used by a fact but absent from every customer file (CUST19999). When the real
     record arrives, it fills that row in place (no new version), so facts keep their key.
 - **`dim_hotel`** (6 hotels, `hotel_id` = slug of the name, so a new hotel in a delta still gets a key),
-  **`dim_date`** (2023-10-01..2024-12-31: wider than Q1–Q2 because `created_at` starts in Oct 2023 and some delta stays
-  are later), **`dim_product`** (15, small bonus).
+  **`dim_date`** (2020-01-01..2030-12-31: wider than Q1–Q2 because `created_at` starts in Oct 2023 and later deltas
+  carry future stays, so a valid date never falls back to `-1`), **`dim_product`** (15, small bonus).
 - **`fact_bookings`**: one row per `booking_id`. `customer_sk` = **the version valid at booking `created_at`**.
   Revenue columns: `source_revenue_idr_amount` (as given), `gross_…` (rate × nights × FX), `net_…` (gross × (1 − discount)),
   `revenue_idr_amount` (default: as given, NULL filled with gross), `recognised_revenue_idr_amount`

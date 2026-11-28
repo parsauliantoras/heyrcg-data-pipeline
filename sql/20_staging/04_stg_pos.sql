@@ -14,8 +14,8 @@ WITH pos_batch_raw AS (
     NULLIF(trim(RPT.category), '') AS source_category,
     lower(trim(RPT.payment_method)) AS source_payment_method,
     TRY_CAST(RPT.quantity AS INTEGER) AS quantity,
-    TRY_CAST(RPT.unit_price AS DECIMAL(18, 2)) AS source_unit_price_amount,
-    TRY_CAST(regexp_replace(RPT.total_amount, '(IDR|\s|,)', '', 'g') AS DECIMAL(18, 2)) AS total_amount_idr,
+    stg.parse_amount(RPT.unit_price) AS source_unit_price_amount,
+    stg.parse_amount(RPT.total_amount) AS total_amount_idr,
     hash(
       RPT.pos_transaction_id, RPT.outlet_name, RPT.hotel_name, RPT.transaction_date, RPT.customer_id,
       RPT.item_name, RPT.category, RPT.quantity, RPT.unit_price, RPT.total_amount, RPT.payment_method, RPT.staff_id
@@ -94,9 +94,12 @@ SELECT
   SPM.product_id IS NULL AS is_product_unmapped,
   SPM.category IS NOT NULL AND PWD.source_category IS NOT NULL AND SPM.category <> PWD.source_category AS is_category_mismatch,
   PWD.pos_transaction_id IS NULL OR PWD.transaction_date IS NULL AS is_rejected,
-  COUNT(DISTINCT PWD.row_content_hash) OVER (PARTITION BY PWD.pos_transaction_id) > 1 AS is_conflicting_duplicate,
+  -- Rejected rows are ranked apart, so an unusable row never hides a valid one.
+  COUNT(DISTINCT PWD.row_content_hash) OVER (
+    PARTITION BY PWD.pos_transaction_id, (PWD.pos_transaction_id IS NULL OR PWD.transaction_date IS NULL)
+  ) > 1 AS is_conflicting_duplicate,
   ROW_NUMBER() OVER (
-    PARTITION BY PWD.pos_transaction_id
+    PARTITION BY PWD.pos_transaction_id, (PWD.pos_transaction_id IS NULL OR PWD.transaction_date IS NULL)
     ORDER BY PWD.source_row_no DESC
   ) AS version_rank
 FROM

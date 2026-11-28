@@ -26,6 +26,8 @@ WHERE
   batch_id = getvariable('batch_id');
 
 -- Hotel business key: slug of the canonical (seed-corrected) name, so an unseen hotel still gets an id.
+-- Accents are removed and any run of characters that are not Unicode letters or digits becomes '_',
+-- so non-Latin names keep distinct keys; an empty slug becomes NULL.
 CREATE OR REPLACE MACRO stg.make_hotel_name(raw_hotel_name) AS
   COALESCE(
     (SELECT SHM.hotel_name FROM stg.seed_hotel_map AS SHM WHERE SHM.source_value = lower(trim(raw_hotel_name))),
@@ -33,7 +35,11 @@ CREATE OR REPLACE MACRO stg.make_hotel_name(raw_hotel_name) AS
   );
 
 CREATE OR REPLACE MACRO stg.make_hotel_id(canonical_hotel_name) AS
-  trim(regexp_replace(lower(canonical_hotel_name), '[^a-z0-9]+', '_', 'g'), '_');
+  NULLIF(trim(regexp_replace(lower(strip_accents(canonical_hotel_name)), '[^\p{L}\p{N}]+', '_', 'g'), '_'), '');
+
+-- Amounts: strip a currency word, spaces and thousands separators before casting ("IDR 220,000", "1,000,000").
+CREATE OR REPLACE MACRO stg.parse_amount(raw_amount) AS
+  TRY_CAST(regexp_replace(raw_amount, '(IDR|\s|,)', '', 'g') AS DECIMAL(18, 2));
 
 CREATE OR REPLACE TABLE stg.seed_tier_map AS
 SELECT

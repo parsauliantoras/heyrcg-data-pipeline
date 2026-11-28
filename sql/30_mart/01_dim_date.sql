@@ -1,11 +1,11 @@
--- Calendar dimension, 2023-10-01..2024-12-31 (wider than Q1-Q2 2024: booking created_at starts Oct 2023,
--- some delta stays are after June). date_key -1 is the unknown / out-of-range member.
+-- Calendar dimension, 2020-01-01..2030-12-31: covers Q1-Q2 2024 (brief), booking created_at from Oct 2023 and
+-- future stays in later deltas, so a valid date never falls back to the unknown member -1.
 CREATE OR REPLACE TABLE mart.dim_date AS
 WITH calendar_days AS (
   SELECT
     CAST(CAL.generate_series AS DATE) AS calendar_date
   FROM
-    generate_series(DATE '2023-10-01', DATE '2024-12-31', INTERVAL 1 DAY) AS CAL
+    generate_series(DATE '2020-01-01', DATE '2030-12-31', INTERVAL 1 DAY) AS CAL
 )
 
 SELECT

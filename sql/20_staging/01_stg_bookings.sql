@@ -22,12 +22,12 @@ WITH bookings_batch_raw AS (
       WHEN lower(trim(RBK.is_loyalty_member)) IN ('1', 'true', 'yes') THEN TRUE
       WHEN lower(trim(RBK.is_loyalty_member)) IN ('0', 'false', 'no') THEN FALSE
     END AS is_loyalty_member,
-    TRY_CAST(RBK.RatePerNight AS DECIMAL(18, 2)) AS rate_per_night_amount,
+    stg.parse_amount(RBK.RatePerNight) AS rate_per_night_amount,
     TRY_CAST(RBK.discount_pct AS DECIMAL(9, 4)) AS discount_percentage,
-    TRY_CAST(RBK.TotalRevenue_IDR AS DECIMAL(18, 2)) AS source_revenue_idr_amount,
+    stg.parse_amount(RBK.TotalRevenue_IDR) AS source_revenue_idr_amount,
     (NULLIF(trim(RBK.nights), '') IS NOT NULL AND TRY_CAST(RBK.nights AS DOUBLE) IS NULL)
-      OR (NULLIF(trim(RBK.RatePerNight), '') IS NOT NULL AND TRY_CAST(RBK.RatePerNight AS DECIMAL(18, 2)) IS NULL)
-      OR (NULLIF(trim(RBK.TotalRevenue_IDR), '') IS NOT NULL AND TRY_CAST(RBK.TotalRevenue_IDR AS DECIMAL(18, 2)) IS NULL)
+      OR (NULLIF(trim(RBK.RatePerNight), '') IS NOT NULL AND stg.parse_amount(RBK.RatePerNight) IS NULL)
+      OR (NULLIF(trim(RBK.TotalRevenue_IDR), '') IS NOT NULL AND stg.parse_amount(RBK.TotalRevenue_IDR) IS NULL)
       AS has_unparsable_value
   FROM
     raw.bookings AS RBK
@@ -86,8 +86,9 @@ SELECT
   SSM.booking_status IS NULL AS is_status_unmapped,
   BBR.has_unparsable_value,
   BBR.booking_id IS NULL OR BBR.check_in_date IS NULL AS is_rejected,
+  -- Rejected rows are ranked apart, so a newer unusable row never hides the valid one.
   ROW_NUMBER() OVER (
-    PARTITION BY BBR.booking_id
+    PARTITION BY BBR.booking_id, (BBR.booking_id IS NULL OR BBR.check_in_date IS NULL)
     ORDER BY BBR.source_updated_at DESC NULLS LAST, BBR.source_row_no DESC
   ) AS version_rank
 FROM

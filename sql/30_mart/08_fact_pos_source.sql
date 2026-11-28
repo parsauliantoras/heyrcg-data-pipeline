@@ -24,10 +24,10 @@ SELECT
   STP.is_unit_price_imputed,
 
   -- Change Detection
-  md5(concat_ws('|',
-    COALESCE(STP.customer_id, 'null'), STP.hotel_id, STP.transaction_date, STP.product_id, STP.outlet_name,
+  md5(CAST(ROW(
+    STP.customer_id, STP.hotel_id, STP.transaction_date, STP.product_id, STP.outlet_name,
     STP.payment_method, STP.quantity, STP.unit_price_amount, STP.total_amount_idr
-  )) AS row_hash,
+  ) AS VARCHAR)) AS row_hash,
 
   -- Lineage
   STP.batch_id

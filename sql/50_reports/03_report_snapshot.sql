@@ -15,4 +15,6 @@ SELECT
   RMR.fnb_revenue_idr_amount,
   RMR.total_revenue_idr_amount
 FROM
-  mart.rpt_monthly_revenue_by_hotel AS RMR;
+  mart.rpt_monthly_revenue_by_hotel AS RMR
+WHERE
+  RMR.month_start_date IS NOT NULL;

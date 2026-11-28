@@ -7,7 +7,7 @@ from pathlib import Path
 
 import duckdb
 
-from heyrcg import checks, config, constants, pipeline
+from heyrcg import checks, config, constants, pipeline, runner
 
 LOGGER = logging.getLogger(__name__)
 
@@ -40,12 +40,13 @@ def _run_command(connection: duckdb.DuckDBPyConnection, arguments: argparse.Name
             summaries = pipeline.rebuild(connection, pipeline_config, arguments.from_batch, Path(arguments.delta_dir))
             LOGGER.info("rebuilt batches: %s", [summary.batch_id for summary in summaries])
         if arguments.command == "check":
+            runner.SqlRunner(connection).set_variables(pipeline_config.to_sql_variables())
             checks.assert_checks_pass(connection)
             LOGGER.info("all blocking checks pass")
     except pipeline.BatchConflictError as error:
         LOGGER.error("%s", error)
         return 2
-    except (checks.CheckFailedError, pipeline.InitialLoadMissingError, FileNotFoundError) as error:
+    except (checks.CheckFailedError, pipeline.InitialLoadMissingError, FileNotFoundError, ValueError) as error:
         LOGGER.error("%s", error)
         return 1
     return 0

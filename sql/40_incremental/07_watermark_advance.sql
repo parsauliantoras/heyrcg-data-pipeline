@@ -1,5 +1,6 @@
 -- Move each watermark to the latest applied updated_at; never backward (docs/specs §7.2).
 -- The watermark records progress; it never decides whether a row is applied.
+-- pos_transactions has no updated_at in the source, so its watermark stays at the seed value.
 UPDATE meta.watermark AS WMK
 SET
   watermark_at = greatest(WMK.watermark_at, APL.max_applied_at),

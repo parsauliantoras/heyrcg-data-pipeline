@@ -6,7 +6,7 @@ Fixtures (tests/conftest.py):
 
 Test Classes and Methods:
     TestDimensionsInitial:
-        - test_dim_date_range:          2023-10-01..2024-12-31 plus the unknown row
+        - test_dim_date_range:          2020-01-01..2030-12-31 plus the unknown row
         - test_dim_hotel_six:           Six hotels plus the unknown row
         - test_dim_customer_initial:    800 first versions from 1900-01-01 plus the unknown member
         - test_dim_product_fifteen:     Fifteen products plus the unknown row
@@ -22,7 +22,7 @@ class TestDimensionsInitial:
         ).fetchone()
 
         # Assert
-        assert row == (459, 20231001, 20241231, 1)
+        assert row == (4019, 20200101, 20301231, 1)
 
     def test_dim_hotel_six(self, dimensions_initial):
         # Act
