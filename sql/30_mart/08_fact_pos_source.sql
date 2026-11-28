@@ -1,5 +1,5 @@
--- fact_pos_transactions: one row per POS line item (pos_transaction_id), physically ordered by
--- transaction date. customer_sk = version valid on the transaction date, -1 when no customer.
+-- stg.fact_pos_source: the single definition of a fact_pos_transactions row (one per POS line item).
+-- customer_sk = version valid on the transaction date, -1 when no customer.
 
 CREATE OR REPLACE VIEW stg.fact_pos_source AS
 SELECT
@@ -47,15 +47,3 @@ LEFT JOIN
 LEFT JOIN
   mart.dim_product AS DPR
   ON DPR.product_id = STP.product_id;
-
-CREATE OR REPLACE TABLE mart.fact_pos_transactions AS
-SELECT
-  FPS.*,
-  current_localtimestamp() AS created_at,
-  current_localtimestamp() AS updated_at
-FROM
-  stg.fact_pos_source AS FPS
-ORDER BY
-  FPS.transaction_date_key;
-
-ALTER TABLE mart.fact_pos_transactions ADD PRIMARY KEY (pos_transaction_id);

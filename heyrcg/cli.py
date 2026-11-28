@@ -33,10 +33,16 @@ def _run_command(connection: duckdb.DuckDBPyConnection, arguments: argparse.Name
         if arguments.command == "initial":
             summary = pipeline.run_initial(connection, pipeline_config)
             LOGGER.info("initial load done: %s", summary.counts)
+        if arguments.command == "incremental":
+            summary = pipeline.run_incremental(connection, pipeline_config, arguments.batch, Path(arguments.delta_dir))
+            LOGGER.info("batch %s applied: %s", arguments.batch, summary.counts)
         if arguments.command == "check":
             checks.assert_checks_pass(connection)
             LOGGER.info("all blocking checks pass")
-    except checks.CheckFailedError as error:
+    except pipeline.BatchConflictError as error:
+        LOGGER.error("%s", error)
+        return 2
+    except (checks.CheckFailedError, pipeline.InitialLoadMissingError) as error:
         LOGGER.error("%s", error)
         return 1
     return 0
@@ -51,6 +57,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="heyrcg", description="HeyRCG take-home pipeline on DuckDB.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("initial", parents=[database_options], help="reset the warehouse and run the initial load")
+    incremental_parser = subparsers.add_parser(
+        "incremental", parents=[database_options], help="apply one delta batch (idempotent for the same files)"
+    )
+    incremental_parser.add_argument("--batch", required=True, help="batch id, e.g. 2024-04-01")
+    incremental_parser.add_argument(
+        "--delta-dir", default=str(constants.DATA_DELTA_DIR), help="folder with delta_<entity>_<batch>.csv files"
+    )
     subparsers.add_parser("check", parents=[database_options], help="run the blocking data checks")
     return parser
 

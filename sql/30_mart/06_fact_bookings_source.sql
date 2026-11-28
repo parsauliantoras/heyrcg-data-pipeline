@@ -1,5 +1,5 @@
--- fact_bookings: one row per booking_id. stg.fact_bookings_source is the single definition of a fact row,
--- used by the initial build here and by the incremental MERGE (sql/40_incremental).
+-- stg.fact_bookings_source: the single definition of a fact_bookings row, used by the initial build
+-- (07_fact_bookings_initial.sql) and the incremental MERGE (sql/40_incremental).
 -- customer_sk = the customer version valid at booking created_at (docs/specs §6).
 
 CREATE OR REPLACE VIEW stg.fact_bookings_source AS
@@ -70,23 +70,3 @@ LEFT JOIN
 LEFT JOIN
   mart.dim_date AS DCR
   ON DCR.calendar_date = CAST(STB.booking_created_at AS DATE);
-
-CREATE OR REPLACE TABLE mart.fact_bookings AS
-SELECT
-  FBS.*,
-  current_localtimestamp() AS created_at,
-  current_localtimestamp() AS updated_at
-FROM
-  stg.fact_bookings_source AS FBS
-ORDER BY
-  FBS.booking_created_at;
-
-ALTER TABLE mart.fact_bookings ADD PRIMARY KEY (booking_id);
-
--- Outcome per staged booking, read by the merge-count balance check.
-CREATE OR REPLACE TABLE stg.merge_outcome AS
-SELECT
-  STB.booking_id,
-  'inserted' AS merge_outcome
-FROM
-  stg.bookings AS STB;

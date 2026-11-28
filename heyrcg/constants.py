@@ -16,3 +16,14 @@ OPEN_VALID_TO = "9999-12-31 00:00:00"
 EXTRACT_DATE = "2024-03-28"
 
 RAW_LINEAGE_COLUMNS = ("batch_id", "source_file", "source_row_no", "loaded_at")
+
+INCREMENTAL_SQL_FILES = (
+    "40_incremental/01_dim_hotel_upsert.sql",
+    "40_incremental/02_customer_scd2.sql",
+    "30_mart/05_inferred_members.sql",
+    "40_incremental/04_fact_bookings_merge.sql",
+    "40_incremental/05_fact_pos_merge.sql",
+    "40_incremental/06_fact_rekey.sql",
+)
+WATERMARK_SQL_FILE = "40_incremental/07_watermark_advance.sql"
+FACT_SOURCE_SQL_FILES = ("30_mart/06_fact_bookings_source.sql", "30_mart/08_fact_pos_source.sql")
