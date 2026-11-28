@@ -131,7 +131,8 @@ runner's source registry. README has a "how to add a source" note.
 Principle: **flag, don't drop.** Reject only when the business key is broken
 (missing key, key date unparsable). Every action writes
 `dq_issue(batch_id, source_table, source_row_no, business_key, rule_code, action, detail)`,
-`action ∈ {repaired, flagged, rejected, deduplicated}`. `dq_issue` is replaced
+`action ∈ {repaired, flagged, rejected, deduplicated, skipped}` (`rejected` = kept out of staging;
+`skipped` = staged, but its change is not applied: stale update, same-timestamp tier conflict). `dq_issue` is replaced
 per batch (delete + insert), so re-runs do not grow it.
 Reconciliation test per table and batch: raw rows = staged + rejected + deduplicated.
 

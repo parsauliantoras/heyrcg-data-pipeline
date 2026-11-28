@@ -23,7 +23,7 @@ SELECT
   STB.source_row_no,
   STB.booking_id,
   'stale_update',
-  'rejected',
+  'skipped',
   'updated_at ' || CAST(STB.source_updated_at AS VARCHAR) || ' is not newer than the stored version'
 FROM
   stg.merge_outcome AS MOU

@@ -11,6 +11,7 @@ Test Classes and Methods:
         - test_stale_booking_not_applied:         BKG-00012 keeps its newer state and is logged stale_update
         - test_bookings_watermark_after_delta:    Bookings watermark 2024-03-31 20:57; POS unchanged
         - test_march_revenue_change:              March room revenue change per hotel matches the causes
+        - test_reconciliation_balanced_after_merge: raw = staged + rejected + deduplicated after the MERGE
         - test_run_log_row:                       One succeeded run_log row for the batch with its counts
     TestIncrementalGuards:
         - test_batch_conflict_exit_code:          Same batch id, different file content -> exit 2, no change
@@ -149,6 +150,19 @@ class TestIncrementalBookings:
             "Komaneka Bisma": 0,
             "The Layar Seminyak": 0,
         }
+
+    def test_reconciliation_balanced_after_merge(self, incremental_warehouse):
+        # Arrange
+        connection, _ = incremental_warehouse
+
+        # Act
+        rows = connection.execute(
+            "SELECT source_table, num_raw, num_staged, num_rejected, num_deduplicated, is_balanced "
+            "FROM meta.v_batch_reconciliation WHERE batch_id = '2024-04-01' ORDER BY source_table"
+        ).fetchall()
+
+        # Assert
+        assert rows == [("bookings", 60, 57, 0, 3, True), ("customers", 18, 15, 0, 3, True)]
 
     def test_run_log_row(self, incremental_warehouse):
         # Arrange

@@ -51,7 +51,7 @@ SELECT
   CED.source_row_no,
   CED.customer_id,
   'tier_conflict_same_timestamp',
-  'rejected',
+  'skipped',
   'different tiers with the same updated_at ' || CAST(CED.event_at AS VARCHAR) || '; no tier change applied'
 FROM
   (

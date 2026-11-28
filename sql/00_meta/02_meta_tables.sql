@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS meta.landed_file (
   PRIMARY KEY (batch_id, source_table)
 );
 
+-- action: repaired | flagged | deduplicated | rejected (row kept out of staging)
+--         | skipped (row staged, but its change is not applied: stale update, tier conflict).
 CREATE TABLE IF NOT EXISTS meta.dq_issue (
   batch_id VARCHAR NOT NULL,
   source_table VARCHAR NOT NULL,
