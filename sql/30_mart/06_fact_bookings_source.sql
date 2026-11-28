@@ -42,7 +42,7 @@ SELECT
 
   -- Change Detection (business columns only; surrogate keys are re-keyed separately).
   -- ROW(...) keeps each value in its position, NULLs included, so moving a value between columns is a change.
-  md5(CAST(ROW(
+  MD5(CAST(ROW(
     STB.customer_id, STB.hotel_id, STB.check_in_date, STB.check_out_date, STB.booking_created_at,
     STB.room_type, STB.channel, STB.booking_source, STB.booking_status, STB.currency_code,
     STB.is_loyalty_member, STB.num_nights, STB.rate_per_night_amount, STB.discount_percentage, STB.fx_rate,

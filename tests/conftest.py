@@ -1,11 +1,10 @@
 """Shared fixtures: DuckDB warehouses with schemas created, batches landed and staged."""
 
-import shutil
-
 import duckdb
 import pytest
 
 from heyrcg import config, constants, landing, pipeline, runner
+from tests import helpers
 
 
 def create_warehouse(database_path) -> duckdb.DuckDBPyConnection:
@@ -75,14 +74,6 @@ def dimensions_initial(tmp_path_factory):
     connection.close()
 
 
-def open_warehouse_copy(source_path, tmp_path) -> duckdb.DuckDBPyConnection:
-    """Copy a built warehouse file and open the copy, so a test can change it freely."""
-    copy_path = tmp_path / "warehouse_copy.duckdb"
-    shutil.copyfile(source_path, copy_path)
-    connection = duckdb.connect(str(copy_path))
-    return connection
-
-
 @pytest.fixture(scope="session")
 def initial_warehouse_path(tmp_path_factory):
     """Path of a closed warehouse file after `run_initial` on the real data."""
@@ -90,12 +81,12 @@ def initial_warehouse_path(tmp_path_factory):
     connection = duckdb.connect(str(database_path))
     pipeline.run_initial(connection, config.PipelineConfig())
     connection.close()
-    yield database_path
+    return database_path
 
 
 @pytest.fixture
 def initial_warehouse(initial_warehouse_path, tmp_path):
     """Writable copy of the initial warehouse."""
-    connection = open_warehouse_copy(initial_warehouse_path, tmp_path)
+    connection = helpers.open_warehouse_copy(initial_warehouse_path, tmp_path)
     yield connection
     connection.close()

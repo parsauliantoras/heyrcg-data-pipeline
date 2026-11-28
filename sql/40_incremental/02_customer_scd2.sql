@@ -44,8 +44,8 @@ SET
   joined_date = STC.joined_date,
   is_inferred = FALSE,
   source_updated_at = SEV.event_at,
-  batch_id = getvariable('batch_id'),
-  updated_at = current_localtimestamp()
+  batch_id = GETVARIABLE('batch_id'),
+  updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   stg.scd2_events AS SEV
 INNER JOIN
@@ -71,13 +71,13 @@ SELECT
   STC.city,
   STC.nationality,
   STC.joined_date,
-  CAST(getvariable('first_valid_from') AS TIMESTAMP) AS valid_from,
-  CAST(getvariable('open_valid_to') AS TIMESTAMP) AS valid_to,
+  CAST(GETVARIABLE('first_valid_from') AS TIMESTAMP) AS valid_from,
+  CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP) AS valid_to,
   TRUE AS is_current,
   1 AS version_no,
   FALSE AS is_inferred,
   SEV.event_at AS source_updated_at,
-  getvariable('batch_id') AS batch_id
+  GETVARIABLE('batch_id') AS batch_id
 FROM
   stg.scd2_events AS SEV
 LEFT JOIN
@@ -132,26 +132,43 @@ events_with_previous_tier AS (
 )
 
 SELECT
-  EPT.*,
+  EPT.customer_id,
+  EPT.source_row_no,
+  EPT.event_at,
+  EPT.loyalty_tier,
+  EPT.customer_state,
+  EPT.event_seq,
+  EPT.covering_customer_sk,
+  EPT.covering_tier,
+  EPT.covering_valid_to,
+  EPT.is_covering_current,
+  EPT.previous_tier,
   EPT.loyalty_tier <> EPT.previous_tier AS is_kept
 FROM
   events_with_previous_tier AS EPT;
 
 -- One planned change per kept event: a new version, or an extension of the next version W.
 CREATE OR REPLACE TABLE stg.scd2_planned_versions AS
-WITH kept_events_with_bounds AS (
+WITH kept_events_with_next_event AS (
   SELECT
     SSE.*,
-    COALESCE(
-      LEAD(SSE.event_at) OVER (PARTITION BY SSE.covering_customer_sk ORDER BY SSE.event_at, SSE.source_row_no),
-      SSE.covering_valid_to
-    ) AS new_valid_to,
-    LEAD(SSE.event_at) OVER (PARTITION BY SSE.covering_customer_sk ORDER BY SSE.event_at, SSE.source_row_no) IS NULL
-      AS is_last_in_version
+    LEAD(SSE.event_at) OVER (
+      PARTITION BY SSE.covering_customer_sk
+      ORDER BY SSE.event_at, SSE.source_row_no
+    ) AS next_event_at
   FROM
     stg.scd2_split_events AS SSE
   WHERE
     SSE.is_kept
+),
+
+kept_events_with_bounds AS (
+  SELECT
+    KNE.*,
+    COALESCE(KNE.next_event_at, KNE.covering_valid_to) AS new_valid_to,
+    KNE.next_event_at IS NULL AS is_last_in_version
+  FROM
+    kept_events_with_next_event AS KNE
 ),
 
 kept_events_with_next AS (
@@ -168,10 +185,23 @@ kept_events_with_next AS (
 )
 
 SELECT
-  KEN.*,
+  KEN.customer_id,
+  KEN.source_row_no,
+  KEN.event_at,
+  KEN.loyalty_tier,
+  KEN.customer_state,
+  KEN.event_seq,
+  KEN.covering_customer_sk,
+  KEN.covering_tier,
+  KEN.covering_valid_to,
+  KEN.is_covering_current,
+  KEN.new_valid_to,
+  KEN.is_last_in_version,
+  KEN.next_customer_sk,
+  KEN.is_extending_next,
   CASE
     WHEN KEN.is_extending_next THEN KEN.next_customer_sk
-    ELSE nextval('mart.seq_customer_sk')
+    ELSE NEXTVAL('mart.seq_customer_sk')
   END AS new_customer_sk
 FROM
   kept_events_with_next AS KEN;
@@ -193,12 +223,12 @@ UPDATE mart.dim_customer AS DCU
 SET
   valid_to = FKE.first_event_at,
   is_current = FALSE,
-  updated_at = current_localtimestamp()
+  updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   (
     SELECT
       SPV.covering_customer_sk,
-      min(SPV.event_at) AS first_event_at
+      MIN(SPV.event_at) AS first_event_at
     FROM
       stg.scd2_planned_versions AS SPV
     GROUP BY
@@ -211,7 +241,7 @@ WHERE
 UPDATE mart.dim_customer AS DCU
 SET
   valid_from = SPV.event_at,
-  updated_at = current_localtimestamp()
+  updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   stg.scd2_planned_versions AS SPV
 WHERE
@@ -236,11 +266,11 @@ SELECT
   COV.joined_date,
   SPV.event_at AS valid_from,
   SPV.new_valid_to AS valid_to,
-  SPV.new_valid_to = CAST(getvariable('open_valid_to') AS TIMESTAMP) AS is_current,
+  SPV.new_valid_to = CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP) AS is_current,
   0 AS version_no,
   FALSE AS is_inferred,
   SPV.event_at AS source_updated_at,
-  getvariable('batch_id') AS batch_id
+  GETVARIABLE('batch_id') AS batch_id
 FROM
   stg.scd2_planned_versions AS SPV
 INNER JOIN
@@ -270,12 +300,12 @@ INNER JOIN
 WHERE
   STC.source_updated_at > (
     SELECT
-      max(DCU.source_updated_at)
+      MAX(DCU.source_updated_at)
     FROM
       mart.dim_customer AS DCU
     WHERE
       DCU.customer_id = STC.customer_id
-      AND DCU.batch_id <> getvariable('batch_id')
+      AND DCU.batch_id <> GETVARIABLE('batch_id')
   );
 
 UPDATE mart.dim_customer AS DCU
@@ -287,8 +317,8 @@ SET
   city = STC.city,
   nationality = STC.nationality,
   joined_date = STC.joined_date,
-  source_updated_at = greatest(DCU.source_updated_at, STC.source_updated_at),
-  updated_at = current_localtimestamp()
+  source_updated_at = GREATEST(DCU.source_updated_at, STC.source_updated_at),
+  updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   stg.customers AS STC
 INNER JOIN
@@ -302,7 +332,7 @@ WHERE
 UPDATE mart.dim_customer AS DCU
 SET
   version_no = RNK.version_no,
-  is_current = DCU.valid_to = CAST(getvariable('open_valid_to') AS TIMESTAMP)
+  is_current = DCU.valid_to = CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP)
 FROM
   (
     SELECT
@@ -315,7 +345,7 @@ FROM
   ) AS RNK
 WHERE
   DCU.customer_sk = RNK.customer_sk
-  AND (DCU.version_no <> RNK.version_no OR DCU.is_current <> (DCU.valid_to = CAST(getvariable('open_valid_to') AS TIMESTAMP)));
+  AND (DCU.version_no <> RNK.version_no OR DCU.is_current <> (DCU.valid_to = CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP)));
 
 -- Events processed in this batch, for the customers watermark.
 CREATE OR REPLACE TABLE stg.customer_applied_events AS

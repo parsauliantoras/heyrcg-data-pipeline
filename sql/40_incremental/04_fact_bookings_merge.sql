@@ -20,7 +20,7 @@ LEFT JOIN
 
 INSERT INTO meta.dq_issue (batch_id, source_table, source_row_no, business_key, rule_code, action, detail)
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   STB.source_row_no,
   STB.booking_id,
@@ -69,7 +69,7 @@ WHEN MATCHED
     is_checkout_repaired = FBS.is_checkout_repaired,
     row_hash = FBS.row_hash,
     batch_id = FBS.batch_id,
-    updated_at = current_localtimestamp()
+    updated_at = CURRENT_LOCALTIMESTAMP()
 WHEN MATCHED
   AND FBS.source_updated_at > FBK.source_updated_at
   THEN UPDATE SET
@@ -86,7 +86,7 @@ WHEN NOT MATCHED THEN INSERT (
   FBS.currency_code, FBS.is_loyalty_member, FBS.num_nights, FBS.rate_per_night_amount, FBS.discount_percentage,
   FBS.fx_rate, FBS.source_revenue_idr_amount, FBS.gross_room_revenue_idr_amount, FBS.net_room_revenue_idr_amount,
   FBS.revenue_idr_amount, FBS.recognised_revenue_idr_amount, FBS.is_revenue_imputed, FBS.is_checkout_repaired,
-  FBS.row_hash, FBS.batch_id, current_localtimestamp(), current_localtimestamp()
+  FBS.row_hash, FBS.batch_id, CURRENT_LOCALTIMESTAMP(), CURRENT_LOCALTIMESTAMP()
 )
 -- What the MERGE really did; the pipeline stores it in stg.merge_actions and check 07 compares it with
 -- stg.merge_outcome, so a wrong guard fails the batch instead of being reported as planned.

@@ -19,18 +19,7 @@ Test Classes and Methods:
         - test_delta_fx_aud_10400:                      Delta AUD uses 10,400; initial AUD 10,200
 """
 
-
-def _fetch_scalar(connection, sql_text):
-    row = connection.execute(sql_text).fetchone()
-    return row[0]
-
-
-def _fetch_dq_count(connection, batch_id, rule_code):
-    row = connection.execute(
-        "SELECT COUNT(*) FROM meta.dq_issue WHERE batch_id = ? AND rule_code = ?",
-        [batch_id, rule_code],
-    ).fetchone()
-    return row[0]
+from tests import helpers
 
 
 class TestStagingBookingsInitial:
@@ -58,8 +47,10 @@ class TestStagingBookingsInitial:
 
     def test_stg_bookings_checkout_repaired(self, staged_initial):
         # Act
-        num_repaired = _fetch_scalar(staged_initial, "SELECT COUNT(*) FROM stg.bookings WHERE is_checkout_repaired")
-        num_inconsistent = _fetch_scalar(
+        num_repaired = helpers.fetch_scalar(
+            staged_initial, "SELECT COUNT(*) FROM stg.bookings WHERE is_checkout_repaired"
+        )
+        num_inconsistent = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.bookings WHERE check_out_date <> check_in_date + num_nights",
         )
@@ -71,17 +62,16 @@ class TestStagingBookingsInitial:
 
     def test_stg_bookings_revenue_imputed_never_for_cancelled(self, staged_initial):
         # Act
-        num_bad_imputations = _fetch_scalar(
+        num_bad_imputations = helpers.fetch_scalar(
             staged_initial,
-            "SELECT COUNT(*) FROM stg.bookings "
-            "WHERE is_revenue_imputed AND booking_status IN ('cancelled', 'no_show')",
+            "SELECT COUNT(*) FROM stg.bookings WHERE is_revenue_imputed AND booking_status IN ('cancelled', 'no_show')",
         )
-        num_imputed_not_gross = _fetch_scalar(
+        num_imputed_not_gross = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.bookings "
             "WHERE is_revenue_imputed AND revenue_idr_amount <> gross_room_revenue_idr_amount",
         )
-        num_imputed = _fetch_scalar(staged_initial, "SELECT COUNT(*) FROM stg.bookings WHERE is_revenue_imputed")
+        num_imputed = helpers.fetch_scalar(staged_initial, "SELECT COUNT(*) FROM stg.bookings WHERE is_revenue_imputed")
 
         # Assert
         assert num_bad_imputations == 0
@@ -90,7 +80,7 @@ class TestStagingBookingsInitial:
 
     def test_stg_bookings_revenue_as_given(self, staged_initial):
         # Act
-        num_changed = _fetch_scalar(
+        num_changed = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.bookings "
             "WHERE source_revenue_idr_amount IS NOT NULL AND revenue_idr_amount <> source_revenue_idr_amount",
@@ -101,7 +91,7 @@ class TestStagingBookingsInitial:
 
     def test_stg_bookings_recognised_revenue(self, staged_initial):
         # Act
-        num_nonzero = _fetch_scalar(
+        num_nonzero = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.bookings "
             "WHERE booking_status IN ('cancelled', 'no_show') AND recognised_revenue_idr_amount <> 0",
@@ -123,7 +113,7 @@ class TestStagingBookingsInitial:
 class TestStagingBookingsDelta:
     def test_delta_dedup(self, staged_delta):
         # Act
-        num_rows = _fetch_scalar(staged_delta, "SELECT COUNT(*) FROM stg.bookings")
+        num_rows = helpers.fetch_scalar(staged_delta, "SELECT COUNT(*) FROM stg.bookings")
         booking_0002 = staged_delta.execute(
             "SELECT booking_status, source_revenue_idr_amount FROM stg.bookings WHERE booking_id = 'BKG-00002'"
         ).fetchone()
@@ -135,10 +125,10 @@ class TestStagingBookingsDelta:
 
     def test_delta_fx_aud_10400(self, staged_delta, staged_initial):
         # Act
-        delta_rates = _fetch_scalar(
+        delta_rates = helpers.fetch_scalar(
             staged_delta, "SELECT list(DISTINCT fx_rate) FROM stg.bookings WHERE currency_code = 'AUD'"
         )
-        initial_rates = _fetch_scalar(
+        initial_rates = helpers.fetch_scalar(
             staged_initial, "SELECT list(DISTINCT fx_rate) FROM stg.bookings WHERE currency_code = 'AUD'"
         )
 
@@ -168,7 +158,7 @@ class TestStagingCustomersInitial:
 
     def test_stg_customers_email_lowered(self, staged_initial):
         # Act
-        num_untidy = _fetch_scalar(
+        num_untidy = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.customers WHERE email <> lower(trim(email)) AND email <> 'Unknown'",
         )
@@ -191,8 +181,8 @@ class TestStagingCustomersInitial:
 class TestStagingCustomersDelta:
     def test_customer_events_delta(self, staged_delta):
         # Act
-        num_events = _fetch_scalar(staged_delta, "SELECT COUNT(*) FROM stg.customer_events")
-        num_customers = _fetch_scalar(staged_delta, "SELECT COUNT(*) FROM stg.customers")
+        num_events = helpers.fetch_scalar(staged_delta, "SELECT COUNT(*) FROM stg.customer_events")
+        num_customers = helpers.fetch_scalar(staged_delta, "SELECT COUNT(*) FROM stg.customers")
         cust_0010_events = staged_delta.execute(
             "SELECT CAST(event_at AS VARCHAR), loyalty_tier FROM stg.customer_events "
             "WHERE customer_id = 'CUST00010' ORDER BY event_at"
@@ -249,9 +239,10 @@ class TestStagingPosInitial:
 
     def test_stg_pos_month_first_dash(self, staged_initial):
         # Act
-        transaction_date = _fetch_scalar(
+        transaction_date = helpers.fetch_scalar(
             staged_initial,
-            "SELECT CAST(transaction_date AS VARCHAR) FROM stg.pos_transactions WHERE pos_transaction_id = 'POS-001498'",
+            "SELECT CAST(transaction_date AS VARCHAR) FROM stg.pos_transactions "
+            "WHERE pos_transaction_id = 'POS-001498'",
         )
 
         # Assert
@@ -259,11 +250,11 @@ class TestStagingPosInitial:
 
     def test_stg_pos_amount_clean(self, staged_initial):
         # Act
-        total_amount = _fetch_scalar(
+        total_amount = helpers.fetch_scalar(
             staged_initial,
             "SELECT total_amount_idr FROM stg.pos_transactions WHERE pos_transaction_id = 'POS-000004'",
         )
-        num_null_totals = _fetch_scalar(
+        num_null_totals = helpers.fetch_scalar(
             staged_initial, "SELECT COUNT(*) FROM stg.pos_transactions WHERE total_amount_idr IS NULL"
         )
 
@@ -273,7 +264,7 @@ class TestStagingPosInitial:
 
     def test_stg_pos_hotel_filled(self, staged_initial):
         # Act
-        num_missing_hotel = _fetch_scalar(
+        num_missing_hotel = helpers.fetch_scalar(
             staged_initial, "SELECT COUNT(*) FROM stg.pos_transactions WHERE hotel_id IS NULL"
         )
 
@@ -282,7 +273,9 @@ class TestStagingPosInitial:
 
     def test_stg_pos_products_mapped(self, staged_initial):
         # Act
-        num_products = _fetch_scalar(staged_initial, "SELECT COUNT(DISTINCT product_id) FROM stg.pos_transactions")
+        num_products = helpers.fetch_scalar(
+            staged_initial, "SELECT COUNT(DISTINCT product_id) FROM stg.pos_transactions"
+        )
 
         # Assert
         assert num_products == 15
@@ -290,7 +283,7 @@ class TestStagingPosInitial:
 
     def test_stg_pos_unit_price_filled(self, staged_initial):
         # Act
-        num_mismatch = _fetch_scalar(
+        num_mismatch = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.pos_transactions WHERE unit_price_amount * quantity <> total_amount_idr",
         )
@@ -300,7 +293,7 @@ class TestStagingPosInitial:
 
     def test_stg_pos_payment_methods(self, staged_initial):
         # Act
-        payment_methods = _fetch_scalar(
+        payment_methods = helpers.fetch_scalar(
             staged_initial, "SELECT list(DISTINCT payment_method ORDER BY payment_method) FROM stg.pos_transactions"
         )
 
@@ -309,10 +302,10 @@ class TestStagingPosInitial:
 
     def test_stg_pos_after_extract_count(self, staged_initial):
         # Act
-        num_after_extract = _fetch_scalar(
+        num_after_extract = helpers.fetch_scalar(
             staged_initial, "SELECT COUNT(*) FROM stg.pos_transactions WHERE is_after_extract"
         )
-        num_dated_after_28 = _fetch_scalar(
+        num_dated_after_28 = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.pos_transactions WHERE transaction_date > DATE '2024-03-28'",
         )
@@ -342,3 +335,11 @@ class TestReconciliation:
         # Assert
         assert {row[0] for row in rows} == {"bookings", "customers"}
         assert all(row[1] > 0 and row[2] for row in rows)
+
+
+def _fetch_dq_count(connection, batch_id, rule_code):
+    row = connection.execute(
+        "SELECT COUNT(*) FROM meta.dq_issue WHERE batch_id = ? AND rule_code = ?",
+        [batch_id, rule_code],
+    ).fetchone()
+    return row[0]

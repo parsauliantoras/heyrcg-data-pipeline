@@ -38,13 +38,6 @@ def landing_connection():
     connection.close()
 
 
-def _count_rows(connection, table_name, batch_id):
-    row = connection.execute(
-        f"SELECT COUNT(*) FROM raw.{table_name} WHERE batch_id = ?", [batch_id]
-    ).fetchone()
-    return row[0]
-
-
 class TestLandFile:
     @pytest.mark.parametrize(
         ("source_table", "file_name", "expected_rows"),
@@ -190,3 +183,8 @@ class TestChecksum:
         # Assert
         assert first_checksum == second_checksum
         assert len(first_checksum) == 64
+
+
+def _count_rows(connection, table_name, batch_id):
+    row = connection.execute(f"SELECT COUNT(*) FROM raw.{table_name} WHERE batch_id = ?", [batch_id]).fetchone()
+    return row[0]

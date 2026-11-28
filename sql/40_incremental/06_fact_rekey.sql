@@ -33,7 +33,7 @@ SELECT
 UPDATE mart.fact_bookings AS FBK
 SET
   customer_sk = CRW.new_customer_sk,
-  updated_at = current_localtimestamp()
+  updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   stg.customer_rekey_window AS CRW
 WHERE
@@ -44,7 +44,7 @@ WHERE
 UPDATE mart.fact_pos_transactions AS FPT
 SET
   customer_sk = CRW.new_customer_sk,
-  updated_at = current_localtimestamp()
+  updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   stg.customer_rekey_window AS CRW
 INNER JOIN

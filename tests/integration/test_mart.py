@@ -53,7 +53,8 @@ class TestDimensionsInitial:
     def test_dim_product_fifteen(self, dimensions_initial):
         # Act
         row = dimensions_initial.execute(
-            "SELECT COUNT(*) FILTER (WHERE product_sk > 0), COUNT(*) FILTER (WHERE product_sk = -1) FROM mart.dim_product"
+            "SELECT COUNT(*) FILTER (WHERE product_sk > 0), COUNT(*) FILTER (WHERE product_sk = -1) "
+            "FROM mart.dim_product"
         ).fetchone()
 
         # Assert

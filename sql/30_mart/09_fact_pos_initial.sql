@@ -16,8 +16,8 @@ SELECT
   FPS.is_unit_price_imputed,
   FPS.row_hash,
   FPS.batch_id,
-  current_localtimestamp() AS created_at,
-  current_localtimestamp() AS updated_at
+  CURRENT_LOCALTIMESTAMP() AS created_at,
+  CURRENT_LOCALTIMESTAMP() AS updated_at
 FROM
   stg.fact_pos_source AS FPS
 ORDER BY

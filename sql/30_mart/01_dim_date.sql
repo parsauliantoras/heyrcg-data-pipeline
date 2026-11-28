@@ -5,28 +5,28 @@ WITH calendar_days AS (
   SELECT
     CAST(CAL.generate_series AS DATE) AS calendar_date
   FROM
-    generate_series(DATE '2020-01-01', DATE '2030-12-31', INTERVAL 1 DAY) AS CAL
+    GENERATE_SERIES(DATE '2020-01-01', DATE '2030-12-31', INTERVAL 1 DAY) AS CAL
 )
 
 SELECT
   -- Date Key
-  CAST(strftime(CDY.calendar_date, '%Y%m%d') AS INTEGER) AS date_key,
+  CAST(STRFTIME(CDY.calendar_date, '%Y%m%d') AS INTEGER) AS date_key,
 
   -- Calendar Attributes
   CDY.calendar_date,
-  year(CDY.calendar_date) AS year_no,
-  quarter(CDY.calendar_date) AS quarter_no,
-  month(CDY.calendar_date) AS month_no,
-  monthname(CDY.calendar_date) AS month_name,
-  CAST(date_trunc('month', CDY.calendar_date) AS DATE) AS month_start_date,
-  day(CDY.calendar_date) AS day_of_month,
-  isodow(CDY.calendar_date) AS day_of_week_no,
-  dayname(CDY.calendar_date) AS day_name,
-  isodow(CDY.calendar_date) IN (6, 7) AS is_weekend,
+  YEAR(CDY.calendar_date) AS year_no,
+  QUARTER(CDY.calendar_date) AS quarter_no,
+  MONTH(CDY.calendar_date) AS month_no,
+  MONTHNAME(CDY.calendar_date) AS month_name,
+  CAST(DATE_TRUNC('month', CDY.calendar_date) AS DATE) AS month_start_date,
+  DAY(CDY.calendar_date) AS day_of_month,
+  ISODOW(CDY.calendar_date) AS day_of_week_no,
+  DAYNAME(CDY.calendar_date) AS day_name,
+  ISODOW(CDY.calendar_date) IN (6, 7) AS is_weekend,
 
   -- Audit Columns
-  current_localtimestamp() AS created_at,
-  current_localtimestamp() AS updated_at
+  CURRENT_LOCALTIMESTAMP() AS created_at,
+  CURRENT_LOCALTIMESTAMP() AS updated_at
 FROM
   calendar_days AS CDY
 UNION ALL
@@ -42,7 +42,7 @@ SELECT
   NULL,
   'Unknown',
   NULL,
-  current_localtimestamp(),
-  current_localtimestamp();
+  CURRENT_LOCALTIMESTAMP(),
+  CURRENT_LOCALTIMESTAMP();
 
 ALTER TABLE mart.dim_date ADD PRIMARY KEY (date_key);

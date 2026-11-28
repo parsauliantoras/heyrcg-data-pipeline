@@ -6,7 +6,7 @@
 
 INSERT INTO meta.dq_issue (batch_id, source_table, source_row_no, business_key, rule_code, action, detail)
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   STB.source_row_no,
   STB.booking_id,
@@ -32,9 +32,19 @@ INSERT INTO mart.dim_customer (
   valid_from, valid_to, is_current, version_no, is_inferred, source_updated_at, batch_id
 )
 WITH orphan_customer_ids AS (
-  SELECT STB.customer_id FROM stg.bookings AS STB WHERE STB.customer_id IS NOT NULL
+  SELECT
+    STB.customer_id
+  FROM
+    stg.bookings AS STB
+  WHERE
+    STB.customer_id IS NOT NULL
   UNION
-  SELECT STP.customer_id FROM stg.pos_transactions AS STP WHERE STP.customer_id IS NOT NULL
+  SELECT
+    STP.customer_id
+  FROM
+    stg.pos_transactions AS STP
+  WHERE
+    STP.customer_id IS NOT NULL
 )
 
 SELECT
@@ -46,13 +56,13 @@ SELECT
   'Unknown' AS phone,
   'Unknown' AS city,
   'Unknown' AS nationality,
-  CAST(getvariable('first_valid_from') AS TIMESTAMP) AS valid_from,
-  CAST(getvariable('open_valid_to') AS TIMESTAMP) AS valid_to,
+  CAST(GETVARIABLE('first_valid_from') AS TIMESTAMP) AS valid_from,
+  CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP) AS valid_to,
   TRUE AS is_current,
   1 AS version_no,
   TRUE AS is_inferred,
-  CAST(getvariable('first_valid_from') AS TIMESTAMP) AS source_updated_at,
-  getvariable('batch_id') AS batch_id
+  CAST(GETVARIABLE('first_valid_from') AS TIMESTAMP) AS source_updated_at,
+  GETVARIABLE('batch_id') AS batch_id
 FROM
   orphan_customer_ids AS OCI
 WHERE

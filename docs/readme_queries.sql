@@ -4,7 +4,7 @@
 SELECT batch_id, rule_code, action, COUNT(*) AS num_rows FROM meta.dq_issue GROUP BY ALL ORDER BY batch_id, num_rows DESC;
 
 -- Reconciliation (README §3)
-SELECT * FROM meta.v_batch_reconciliation;
+SELECT batch_id, source_table, num_raw, num_staged, num_rejected, num_deduplicated, is_balanced FROM meta.v_batch_reconciliation;
 
 -- Run counts (README §5 idempotency). Run the incremental twice to see run 2
 SELECT run_id, batch_id, command, status, counts FROM meta.run_log ORDER BY run_id;
@@ -31,4 +31,4 @@ WHERE customer_id IN ('CUST00001', 'CUST00006', 'CUST00010', 'CUST00012', 'CUST0
 ORDER BY customer_id, valid_from;
 
 -- POS rows after the extract (README §9)
-SELECT COUNT(*), sum(total_amount_idr) FROM mart.fact_pos_transactions WHERE is_after_extract;
+SELECT COUNT(*), SUM(total_amount_idr) FROM mart.fact_pos_transactions WHERE is_after_extract;

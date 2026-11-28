@@ -30,8 +30,8 @@ SELECT
   FBS.is_checkout_repaired,
   FBS.row_hash,
   FBS.batch_id,
-  current_localtimestamp() AS created_at,
-  current_localtimestamp() AS updated_at
+  CURRENT_LOCALTIMESTAMP() AS created_at,
+  CURRENT_LOCALTIMESTAMP() AS updated_at
 FROM
   stg.fact_bookings_source AS FBS
 ORDER BY

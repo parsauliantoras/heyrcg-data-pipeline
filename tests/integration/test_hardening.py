@@ -38,6 +38,7 @@ import duckdb
 import pytest
 
 from heyrcg import checks, cli, config, constants, pipeline
+from tests import helpers
 
 BASE_BOOKING = {
     "BookingID": "BKG-40001",
@@ -56,36 +57,6 @@ BASE_BOOKING = {
     "created_at": "2024-04-01",
     "updated_at": "2024-04-01 10:00:00",
 }
-
-
-def _fetch_scalar(connection, sql_text, parameters=None):
-    row = connection.execute(sql_text, parameters or []).fetchone()
-    scalar_value = row[0]
-    return scalar_value
-
-
-def _write_batch(directory, batch_id, booking_rows=(), customer_rows=()):
-    """Write delta files for one batch; an entity with no rows gets a header-only file."""
-    rows_by_entity = {"bookings": list(booking_rows), "customers": list(customer_rows)}
-    for entity, rows in rows_by_entity.items():
-        source_path = constants.DATA_DELTA_DIR / f"delta_{entity}_2024-04-01.csv"
-        with source_path.open(newline="", encoding="utf-8") as source_file:
-            header = next(csv.reader(source_file))
-        with (directory / f"delta_{entity}_{batch_id}.csv").open("w", newline="", encoding="utf-8") as target_file:
-            writer = csv.DictWriter(target_file, fieldnames=header, restval="")
-            writer.writeheader()
-            writer.writerows(rows)
-
-
-def _apply(connection, directory, batch_id, booking_rows=(), customer_rows=()):
-    _write_batch(directory, batch_id, booking_rows, customer_rows)
-    summary = pipeline.run_incremental(connection, config.PipelineConfig(), batch_id, directory)
-    return summary
-
-
-def _booking(**overrides):
-    booking_row = {**BASE_BOOKING, **overrides}
-    return booking_row
 
 
 class TestBookingMergeHardening:
@@ -138,7 +109,9 @@ class TestBookingMergeHardening:
         )
 
         # Assert
-        num_facts = _fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_bookings WHERE booking_id = 'BKG-40001'")
+        num_facts = helpers.fetch_scalar(
+            initial_warehouse, "SELECT COUNT(*) FROM mart.fact_bookings WHERE booking_id = 'BKG-40001'"
+        )
         reconciliation = initial_warehouse.execute(
             "SELECT num_raw, num_staged, num_rejected, num_deduplicated, is_balanced "
             "FROM meta.v_batch_reconciliation WHERE batch_id = '2024-04-02' AND source_table = 'bookings'"
@@ -148,7 +121,12 @@ class TestBookingMergeHardening:
 
     def test_booking_amount_thousands_separator(self, initial_warehouse, tmp_path):
         # Act
-        _apply(initial_warehouse, tmp_path, "2024-04-02", [_booking(RatePerNight="1,000,000", TotalRevenue_IDR="2,000,000.0")])
+        _apply(
+            initial_warehouse,
+            tmp_path,
+            "2024-04-02",
+            [_booking(RatePerNight="1,000,000", TotalRevenue_IDR="2,000,000.0")],
+        )
 
         # Assert
         row = initial_warehouse.execute(
@@ -196,7 +174,12 @@ class TestKeysAndRekey:
 
     def test_rekey_uses_checkin_when_created_missing(self, initial_warehouse, tmp_path):
         # Arrange
-        _apply(initial_warehouse, tmp_path, "2024-04-02", [_booking(created_at="", CheckInDate="2024-04-16", check_out_date="2024-04-18")])
+        _apply(
+            initial_warehouse,
+            tmp_path,
+            "2024-04-02",
+            [_booking(created_at="", CheckInDate="2024-04-16", check_out_date="2024-04-18")],
+        )
         customer_row = {
             "customer_id": "CUST00017",
             "full_name": "Customer 17",
@@ -213,10 +196,11 @@ class TestKeysAndRekey:
         _apply(initial_warehouse, tmp_path, "2024-04-11", customer_rows=[customer_row])
 
         # Assert
-        tier = _fetch_scalar(
+        tier = helpers.fetch_scalar(
             initial_warehouse,
             "SELECT DCU.loyalty_tier FROM mart.fact_bookings AS FBK "
-            "INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FBK.customer_sk WHERE FBK.booking_id = 'BKG-40001'",
+            "INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FBK.customer_sk "
+            "WHERE FBK.booking_id = 'BKG-40001'",
         )
         assert tier == "Platinum"
 
@@ -281,7 +265,9 @@ class TestVerifierFindings:
 
         # Assert
         actions = dict(
-            initial_warehouse.execute("SELECT merge_action, COUNT(*) FROM stg.merge_actions GROUP BY merge_action").fetchall()
+            initial_warehouse.execute(
+                "SELECT merge_action, COUNT(*) FROM stg.merge_actions GROUP BY merge_action"
+            ).fetchall()
         )
         assert actions == {"INSERT": 50, "UPDATE": 6}
         assert summary.counts["bookings_merge_inserts"] == 50
@@ -307,9 +293,13 @@ class TestVerifierFindings:
     def test_unmapped_payment_method_flagged(self, initial_warehouse, tmp_path):
         # Arrange
         _write_batch(tmp_path, "2024-04-02")
-        pos_header = "pos_transaction_id,outlet_name,hotel_name,transaction_date,customer_id,item_name,category,quantity,unit_price,total_amount,payment_method,staff_id"
+        pos_header = (
+            "pos_transaction_id,outlet_name,hotel_name,transaction_date,customer_id,item_name,"
+            "category,quantity,unit_price,total_amount,payment_method,staff_id"
+        )
         (tmp_path / "delta_pos_transactions_2024-04-02.csv").write_text(
-            pos_header + "\nPOS-900001,Alaya Cafe,Alaya Ubud,2024-04-02,CUST00017,Coffee,Beverage,1,45000,45000,Bitcoin,S1\n",
+            pos_header
+            + "\nPOS-900001,Alaya Cafe,Alaya Ubud,2024-04-02,CUST00017,Coffee,Beverage,1,45000,45000,Bitcoin,S1\n",
             encoding="utf-8",
         )
 
@@ -317,16 +307,20 @@ class TestVerifierFindings:
         pipeline.run_incremental(initial_warehouse, config.PipelineConfig(), "2024-04-02", tmp_path)
 
         # Assert
-        num_flagged = _fetch_scalar(
+        num_flagged = helpers.fetch_scalar(
             initial_warehouse,
-            "SELECT COUNT(*) FROM meta.dq_issue WHERE rule_code = 'unmapped_payment_method' AND business_key = 'POS-900001'",
+            "SELECT COUNT(*) FROM meta.dq_issue "
+            "WHERE rule_code = 'unmapped_payment_method' AND business_key = 'POS-900001'",
         )
         assert num_flagged == 1
 
     def test_new_entity_file_in_applied_batch_refused(self, initial_warehouse, tmp_path):
         # Arrange
         _apply(initial_warehouse, tmp_path, "2024-04-02", [_booking()])
-        pos_header = "pos_transaction_id,outlet_name,hotel_name,transaction_date,customer_id,item_name,category,quantity,unit_price,total_amount,payment_method,staff_id"
+        pos_header = (
+            "pos_transaction_id,outlet_name,hotel_name,transaction_date,customer_id,item_name,"
+            "category,quantity,unit_price,total_amount,payment_method,staff_id"
+        )
         (tmp_path / "delta_pos_transactions_2024-04-02.csv").write_text(pos_header + "\n", encoding="utf-8")
 
         # Act / Assert
@@ -338,7 +332,9 @@ class TestFailureSafety:
     def test_failed_initial_keeps_previous_warehouse(self, initial_warehouse, monkeypatch):
         # Arrange
         monkeypatch.setattr(
-            checks, "find_check_failures", lambda connection: [checks.CheckFailure(check_name="planted", num_violations=1)]
+            checks,
+            "find_check_failures",
+            lambda connection: [checks.CheckFailure(check_name="planted", num_violations=1)],
         )
 
         # Act
@@ -346,13 +342,15 @@ class TestFailureSafety:
             pipeline.run_initial(initial_warehouse, config.PipelineConfig())
 
         # Assert
-        num_bookings = _fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_bookings")
+        num_bookings = helpers.fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_bookings")
         assert num_bookings == 3200
 
     def test_rebuild_failure_writes_failed_run_log(self, initial_warehouse, monkeypatch):
         # Arrange
         monkeypatch.setattr(
-            checks, "find_check_failures", lambda connection: [checks.CheckFailure(check_name="planted", num_violations=1)]
+            checks,
+            "find_check_failures",
+            lambda connection: [checks.CheckFailure(check_name="planted", num_violations=1)],
         )
 
         # Act
@@ -360,7 +358,31 @@ class TestFailureSafety:
             pipeline.rebuild(initial_warehouse, config.PipelineConfig())
 
         # Assert
-        num_failed = _fetch_scalar(
+        num_failed = helpers.fetch_scalar(
             initial_warehouse, "SELECT COUNT(*) FROM meta.run_log WHERE command = 'rebuild' AND status = 'failed'"
         )
         assert num_failed == 1
+
+
+def _write_batch(directory, batch_id, booking_rows=(), customer_rows=()):
+    """Write delta files for one batch; an entity with no rows gets a header-only file."""
+    rows_by_entity = {"bookings": list(booking_rows), "customers": list(customer_rows)}
+    for entity, rows in rows_by_entity.items():
+        source_path = constants.DATA_DELTA_DIR / f"delta_{entity}_2024-04-01.csv"
+        with source_path.open(newline="", encoding="utf-8") as source_file:
+            header = next(csv.reader(source_file))
+        with (directory / f"delta_{entity}_{batch_id}.csv").open("w", newline="", encoding="utf-8") as target_file:
+            writer = csv.DictWriter(target_file, fieldnames=header, restval="")
+            writer.writeheader()
+            writer.writerows(rows)
+
+
+def _apply(connection, directory, batch_id, booking_rows=(), customer_rows=()):
+    _write_batch(directory, batch_id, booking_rows, customer_rows)
+    summary = pipeline.run_incremental(connection, config.PipelineConfig(), batch_id, directory)
+    return summary
+
+
+def _booking(**overrides):
+    booking_row = {**BASE_BOOKING, **overrides}
+    return booking_row

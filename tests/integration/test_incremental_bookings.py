@@ -6,7 +6,7 @@ Fixtures (tests/conftest.py):
 
 Test Classes and Methods:
     TestIncrementalBookings:
-        - test_incremental_booking_counts:        57 staged, 50 inserted, 6 updated, 1 stale, 0 unchanged, 3 deduplicated
+        - test_incremental_booking_counts:        57 staged: 50 inserted, 6 updated, 1 stale, 3 deduplicated
         - test_updated_bookings:                  Exactly the six changed bookings updated; BKG-00010 extended
         - test_stale_booking_not_applied:         BKG-00012 keeps its newer state and is logged stale_update
         - test_bookings_watermark_after_delta:    Bookings watermark 2024-03-31 20:57; POS unchanged
@@ -28,34 +28,7 @@ import duckdb
 import pytest
 
 from heyrcg import checks, cli, config, constants, pipeline
-
-
-def _fetch_scalar(connection, sql_text):
-    row = connection.execute(sql_text).fetchone()
-    return row[0]
-
-
-def _write_delta_files(directory, batch_id, booking_rows=None, customer_rows=None):
-    """Write delta CSVs for a batch from row dicts, or header-only files when rows are empty."""
-    source_files = {
-        "bookings": constants.DATA_DELTA_DIR / "delta_bookings_2024-04-01.csv",
-        "customers": constants.DATA_DELTA_DIR / "delta_customers_2024-04-01.csv",
-    }
-    rows_by_entity = {"bookings": booking_rows or [], "customers": customer_rows or []}
-    for entity, source_path in source_files.items():
-        with source_path.open(newline="", encoding="utf-8") as source_file:
-            header = next(csv.reader(source_file))
-        target_path = directory / f"delta_{entity}_{batch_id}.csv"
-        with target_path.open("w", newline="", encoding="utf-8") as target_file:
-            writer = csv.DictWriter(target_file, fieldnames=header)
-            writer.writeheader()
-            writer.writerows(rows_by_entity[entity])
-
-
-def _read_delta_bookings():
-    with (constants.DATA_DELTA_DIR / "delta_bookings_2024-04-01.csv").open(newline="", encoding="utf-8") as delta_file:
-        delta_rows = list(csv.DictReader(delta_file))
-    return delta_rows
+from tests import helpers
 
 
 @pytest.fixture
@@ -101,7 +74,7 @@ class TestIncrementalBookings:
         connection, _ = incremental_warehouse
 
         # Act
-        booking_status = _fetch_scalar(
+        booking_status = helpers.fetch_scalar(
             connection, "SELECT booking_status FROM mart.fact_bookings WHERE booking_id = 'BKG-00012'"
         )
         stale_keys = connection.execute(
@@ -188,7 +161,7 @@ class TestIncrementalGuards:
         changed_dir.mkdir()
         _write_delta_files(changed_dir, "2024-04-01", booking_rows=_read_delta_bookings()[:-1])
         connection = duckdb.connect(str(database_path))
-        num_bookings_before = _fetch_scalar(connection, "SELECT COUNT(*) FROM mart.fact_bookings")
+        num_bookings_before = helpers.fetch_scalar(connection, "SELECT COUNT(*) FROM mart.fact_bookings")
         connection.close()
 
         # Act
@@ -198,7 +171,7 @@ class TestIncrementalGuards:
 
         # Assert
         connection = duckdb.connect(str(database_path))
-        num_bookings_after = _fetch_scalar(connection, "SELECT COUNT(*) FROM mart.fact_bookings")
+        num_bookings_after = helpers.fetch_scalar(connection, "SELECT COUNT(*) FROM mart.fact_bookings")
         connection.close()
         assert exit_code == 2
         assert num_bookings_after == num_bookings_before
@@ -250,7 +223,9 @@ class TestIncrementalGuards:
     def test_rollback_on_check_failure(self, initial_warehouse, monkeypatch):
         # Arrange
         monkeypatch.setattr(
-            checks, "find_check_failures", lambda connection: [checks.CheckFailure(check_name="planted", num_violations=1)]
+            checks,
+            "find_check_failures",
+            lambda connection: [checks.CheckFailure(check_name="planted", num_violations=1)],
         )
 
         # Act
@@ -258,13 +233,36 @@ class TestIncrementalGuards:
             pipeline.run_incremental(initial_warehouse, config.PipelineConfig(), "2024-04-01")
 
         # Assert
-        num_bookings = _fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_bookings")
-        bookings_watermark = _fetch_scalar(
+        num_bookings = helpers.fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_bookings")
+        bookings_watermark = helpers.fetch_scalar(
             initial_warehouse, "SELECT CAST(watermark_at AS VARCHAR) FROM meta.watermark WHERE source = 'bookings'"
         )
-        failed_runs = _fetch_scalar(
+        failed_runs = helpers.fetch_scalar(
             initial_warehouse, "SELECT COUNT(*) FROM meta.run_log WHERE batch_id = '2024-04-01' AND status = 'failed'"
         )
         assert num_bookings == 3200
         assert bookings_watermark == "2024-03-28 00:00:00"
         assert failed_runs == 1
+
+
+def _write_delta_files(directory, batch_id, booking_rows=None, customer_rows=None):
+    """Write delta CSVs for a batch from row dicts, or header-only files when rows are empty."""
+    source_files = {
+        "bookings": constants.DATA_DELTA_DIR / "delta_bookings_2024-04-01.csv",
+        "customers": constants.DATA_DELTA_DIR / "delta_customers_2024-04-01.csv",
+    }
+    rows_by_entity = {"bookings": booking_rows or [], "customers": customer_rows or []}
+    for entity, source_path in source_files.items():
+        with source_path.open(newline="", encoding="utf-8") as source_file:
+            header = next(csv.reader(source_file))
+        target_path = directory / f"delta_{entity}_{batch_id}.csv"
+        with target_path.open("w", newline="", encoding="utf-8") as target_file:
+            writer = csv.DictWriter(target_file, fieldnames=header)
+            writer.writeheader()
+            writer.writerows(rows_by_entity[entity])
+
+
+def _read_delta_bookings():
+    with (constants.DATA_DELTA_DIR / "delta_bookings_2024-04-01.csv").open(newline="", encoding="utf-8") as delta_file:
+        delta_rows = list(csv.DictReader(delta_file))
+    return delta_rows

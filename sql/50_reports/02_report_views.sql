@@ -5,7 +5,7 @@ WITH room_revenue_by_check_in AS (
   SELECT
     DCI.month_start_date,
     FBK.hotel_sk,
-    CAST(sum(FBK.recognised_revenue_idr_amount) AS DECIMAL(18, 2)) AS room_revenue_idr_amount
+    CAST(SUM(FBK.recognised_revenue_idr_amount) AS DECIMAL(18, 2)) AS room_revenue_idr_amount
   FROM
     mart.fact_bookings AS FBK
   INNER JOIN
@@ -20,9 +20,9 @@ WITH room_revenue_by_check_in AS (
 
 room_revenue_by_stay_night AS (
   SELECT
-    CAST(date_trunc('month', NGT.stay_night) AS DATE) AS month_start_date,
+    CAST(DATE_TRUNC('month', NGT.stay_night) AS DATE) AS month_start_date,
     FBK.hotel_sk,
-    CAST(sum(FBK.recognised_revenue_idr_amount / FBK.num_nights) AS DECIMAL(18, 2)) AS room_revenue_idr_amount
+    CAST(SUM(FBK.recognised_revenue_idr_amount / FBK.num_nights) AS DECIMAL(18, 2)) AS room_revenue_idr_amount
   FROM
     mart.fact_bookings AS FBK
   INNER JOIN
@@ -33,27 +33,37 @@ room_revenue_by_stay_night AS (
       SELECT
         CAST(DCI.calendar_date + CAST(NIX.night_offset AS INTEGER) AS DATE) AS stay_night
       FROM
-        range(FBK.num_nights) AS NIX (night_offset)
+        RANGE(FBK.num_nights) AS NIX (night_offset)
     ) AS NGT
   WHERE
     (SELECT RCF.revenue_month_basis FROM meta.report_config AS RCF) = 'stay_night'
     AND FBK.num_nights > 0
   GROUP BY
-    CAST(date_trunc('month', NGT.stay_night) AS DATE),
+    CAST(DATE_TRUNC('month', NGT.stay_night) AS DATE),
     FBK.hotel_sk
 ),
 
 room_revenue_by_month AS (
-  SELECT RCI.month_start_date, RCI.hotel_sk, RCI.room_revenue_idr_amount FROM room_revenue_by_check_in AS RCI
+  SELECT
+    RCI.month_start_date,
+    RCI.hotel_sk,
+    RCI.room_revenue_idr_amount
+  FROM
+    room_revenue_by_check_in AS RCI
   UNION ALL
-  SELECT RSN.month_start_date, RSN.hotel_sk, RSN.room_revenue_idr_amount FROM room_revenue_by_stay_night AS RSN
+  SELECT
+    RSN.month_start_date,
+    RSN.hotel_sk,
+    RSN.room_revenue_idr_amount
+  FROM
+    room_revenue_by_stay_night AS RSN
 ),
 
 fnb_revenue_by_month AS (
   SELECT
     DDT.month_start_date,
     FPT.hotel_sk,
-    sum(FPT.total_amount_idr) AS fnb_revenue_idr_amount
+    SUM(FPT.total_amount_idr) AS fnb_revenue_idr_amount
   FROM
     mart.fact_pos_transactions AS FPT
   INNER JOIN
@@ -113,8 +123,8 @@ fnb_by_month AS (
   SELECT
     FNL.month_start_date,
     FNL.hotel_sk,
-    sum(FNL.total_amount_idr) FILTER (WHERE FNL.customer_sk <> -1) AS known_customer_fnb_revenue_idr_amount,
-    sum(FNL.total_amount_idr) FILTER (WHERE FNL.customer_sk = -1) AS unattributed_fnb_revenue_idr_amount,
+    SUM(FNL.total_amount_idr) FILTER (WHERE FNL.customer_sk <> -1) AS known_customer_fnb_revenue_idr_amount,
+    SUM(FNL.total_amount_idr) FILTER (WHERE FNL.customer_sk = -1) AS unattributed_fnb_revenue_idr_amount,
     COUNT(DISTINCT FNL.customer_id) FILTER (WHERE FNL.customer_sk <> -1) AS num_fnb_customers
   FROM
     fnb_lines AS FNL
@@ -125,7 +135,7 @@ fnb_by_month AS (
 
 staying_guests_by_month AS (
   SELECT
-    CAST(date_trunc('month', NGT.stay_night) AS DATE) AS month_start_date,
+    CAST(DATE_TRUNC('month', NGT.stay_night) AS DATE) AS month_start_date,
     FBK.hotel_sk,
     COUNT(DISTINCT DCU.customer_id) AS num_staying_guests
   FROM
@@ -141,12 +151,12 @@ staying_guests_by_month AS (
       SELECT
         CAST(DCI.calendar_date + CAST(NIX.night_offset AS INTEGER) AS DATE) AS stay_night
       FROM
-        range(FBK.num_nights) AS NIX (night_offset)
+        RANGE(FBK.num_nights) AS NIX (night_offset)
     ) AS NGT
   WHERE
-    list_contains((SELECT RCF.revenue_statuses FROM meta.report_config AS RCF), FBK.booking_status)
+    LIST_CONTAINS((SELECT RCF.revenue_statuses FROM meta.report_config AS RCF), FBK.booking_status)
   GROUP BY
-    CAST(date_trunc('month', NGT.stay_night) AS DATE),
+    CAST(DATE_TRUNC('month', NGT.stay_night) AS DATE),
     FBK.hotel_sk
 )
 

@@ -27,18 +27,14 @@ import duckdb
 import pytest
 
 from heyrcg import checks, cli
-
-
-def _fetch_scalar(connection, sql_text):
-    row = connection.execute(sql_text).fetchone()
-    return row[0]
+from tests import helpers
 
 
 class TestRunInitial:
     def test_run_initial_counts(self, initial_warehouse):
         # Act
-        num_bookings = _fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_bookings")
-        num_pos = _fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_pos_transactions")
+        num_bookings = helpers.fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_bookings")
+        num_pos = helpers.fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.fact_pos_transactions")
         watermarks = initial_warehouse.execute(
             "SELECT source, CAST(watermark_at AS VARCHAR) FROM meta.watermark ORDER BY source"
         ).fetchall()
@@ -59,7 +55,7 @@ class TestRunInitial:
         first_rows = initial_warehouse.execute(
             "SELECT source_row_no, BookingID FROM raw.bookings ORDER BY source_row_no LIMIT 2"
         ).fetchall()
-        max_row_no = _fetch_scalar(initial_warehouse, "SELECT max(source_row_no) FROM raw.bookings")
+        max_row_no = helpers.fetch_scalar(initial_warehouse, "SELECT max(source_row_no) FROM raw.bookings")
 
         # Assert
         assert first_rows == [(1, "BKG-00001"), (2, "BKG-00002")]
@@ -74,10 +70,12 @@ class TestRunInitial:
 
     def test_initial_has_no_orphans(self, initial_warehouse):
         # Act
-        num_orphan_issues = _fetch_scalar(
+        num_orphan_issues = helpers.fetch_scalar(
             initial_warehouse, "SELECT COUNT(*) FROM meta.dq_issue WHERE rule_code = 'orphan_customer_id'"
         )
-        num_inferred = _fetch_scalar(initial_warehouse, "SELECT COUNT(*) FROM mart.dim_customer WHERE is_inferred")
+        num_inferred = helpers.fetch_scalar(
+            initial_warehouse, "SELECT COUNT(*) FROM mart.dim_customer WHERE is_inferred"
+        )
 
         # Assert
         assert num_orphan_issues == 0
@@ -85,7 +83,7 @@ class TestRunInitial:
 
     def test_fact_bookings_customer_asof(self, initial_warehouse):
         # Act
-        num_mismatched = _fetch_scalar(
+        num_mismatched = helpers.fetch_scalar(
             initial_warehouse,
             "SELECT COUNT(*) FROM mart.fact_bookings AS FBK "
             "INNER JOIN stg.bookings AS STB ON STB.booking_id = FBK.booking_id "
@@ -170,12 +168,12 @@ class TestReportViews:
 
     def test_rpt_fnb_excludes_after_extract_by_default(self, initial_warehouse):
         # Act
-        view_march_fnb = _fetch_scalar(
+        view_march_fnb = helpers.fetch_scalar(
             initial_warehouse,
             "SELECT sum(fnb_revenue_idr_amount) FROM mart.rpt_monthly_revenue_by_hotel "
             "WHERE month_start_date = DATE '2024-03-01'",
         )
-        expected_march_fnb = _fetch_scalar(
+        expected_march_fnb = helpers.fetch_scalar(
             initial_warehouse,
             "SELECT sum(total_amount_idr) FROM mart.fact_pos_transactions AS FPT "
             "INNER JOIN mart.dim_date AS DDT ON DDT.date_key = FPT.transaction_date_key "
@@ -190,7 +188,7 @@ class TestReportViews:
         connection = duckdb.connect(str(initial_warehouse_path), read_only=True)
 
         # Act
-        num_rows = _fetch_scalar(connection, "SELECT COUNT(*) FROM mart.rpt_fnb_revenue_per_guest")
+        num_rows = helpers.fetch_scalar(connection, "SELECT COUNT(*) FROM mart.rpt_fnb_revenue_per_guest")
         connection.close()
 
         # Assert

@@ -5,44 +5,44 @@ CREATE OR REPLACE TABLE stg.bookings_typed AS
 WITH bookings_batch_raw AS (
   SELECT
     RBK.source_row_no,
-    NULLIF(trim(RBK.BookingID), '') AS booking_id,
-    NULLIF(trim(RBK.customer_id), '') AS customer_id,
+    NULLIF(TRIM(RBK.BookingID), '') AS booking_id,
+    NULLIF(TRIM(RBK.customer_id), '') AS customer_id,
     stg.make_hotel_name(RBK.hotel_name) AS hotel_name,
     TRY_CAST(RBK.CheckInDate AS DATE) AS check_in_date,
     TRY_CAST(RBK.check_out_date AS DATE) AS source_check_out_date,
     TRY_CAST(TRY_CAST(RBK.nights AS DOUBLE) AS INTEGER) AS num_nights,
     TRY_CAST(RBK.created_at AS TIMESTAMP) AS booking_created_at,
-    COALESCE(TRY_CAST(RBK.updated_at AS TIMESTAMP), CAST(getvariable('initial_watermark_at') AS TIMESTAMP)) AS source_updated_at,
-    NULLIF(trim(RBK.RoomType), '') AS room_type,
-    NULLIF(trim(RBK.channel), '') AS channel,
-    NULLIF(trim(RBK.BookingSource), '') AS booking_source,
-    lower(trim(RBK.booking_status)) AS source_booking_status,
-    upper(trim(RBK.Currency)) AS currency_code,
+    COALESCE(TRY_CAST(RBK.updated_at AS TIMESTAMP), CAST(GETVARIABLE('initial_watermark_at') AS TIMESTAMP)) AS source_updated_at,
+    NULLIF(TRIM(RBK.RoomType), '') AS room_type,
+    NULLIF(TRIM(RBK.channel), '') AS channel,
+    NULLIF(TRIM(RBK.BookingSource), '') AS booking_source,
+    LOWER(TRIM(RBK.booking_status)) AS source_booking_status,
+    UPPER(TRIM(RBK.Currency)) AS currency_code,
     CASE
-      WHEN lower(trim(RBK.is_loyalty_member)) IN ('1', 'true', 'yes') THEN TRUE
-      WHEN lower(trim(RBK.is_loyalty_member)) IN ('0', 'false', 'no') THEN FALSE
+      WHEN LOWER(TRIM(RBK.is_loyalty_member)) IN ('1', 'true', 'yes') THEN TRUE
+      WHEN LOWER(TRIM(RBK.is_loyalty_member)) IN ('0', 'false', 'no') THEN FALSE
     END AS is_loyalty_member,
     stg.parse_amount(RBK.RatePerNight) AS rate_per_night_amount,
     TRY_CAST(RBK.discount_pct AS DECIMAL(9, 4)) AS discount_percentage,
     stg.parse_amount(RBK.TotalRevenue_IDR) AS source_revenue_idr_amount,
-    (NULLIF(trim(RBK.nights), '') IS NOT NULL AND TRY_CAST(RBK.nights AS DOUBLE) IS NULL)
-      OR (NULLIF(trim(RBK.RatePerNight), '') IS NOT NULL AND stg.parse_amount(RBK.RatePerNight) IS NULL)
-      OR (NULLIF(trim(RBK.TotalRevenue_IDR), '') IS NOT NULL AND stg.parse_amount(RBK.TotalRevenue_IDR) IS NULL)
+    (NULLIF(TRIM(RBK.nights), '') IS NOT NULL AND TRY_CAST(RBK.nights AS DOUBLE) IS NULL)
+      OR (NULLIF(TRIM(RBK.RatePerNight), '') IS NOT NULL AND stg.parse_amount(RBK.RatePerNight) IS NULL)
+      OR (NULLIF(TRIM(RBK.TotalRevenue_IDR), '') IS NOT NULL AND stg.parse_amount(RBK.TotalRevenue_IDR) IS NULL)
       AS has_unparsable_value
   FROM
     raw.bookings AS RBK
   WHERE
-    RBK.batch_id = getvariable('batch_id')
+    RBK.batch_id = GETVARIABLE('batch_id')
 ),
 
 fx_rate_for_batch AS (
   SELECT
     SFX.currency_code,
-    arg_max(SFX.fx_rate, SFX.effective_from) AS fx_rate
+    ARG_MAX(SFX.fx_rate, SFX.effective_from) AS fx_rate
   FROM
     stg.seed_fx_rate AS SFX
   WHERE
-    SFX.effective_from <= CAST(getvariable('batch_extract_date') AS DATE)
+    SFX.effective_from <= CAST(GETVARIABLE('batch_extract_date') AS DATE)
   GROUP BY
     SFX.currency_code
 )
@@ -127,7 +127,7 @@ bookings_with_filled_revenue AS (
       BWR.source_revenue_idr_amount,
       CASE
         WHEN BWR.booking_status IN ('cancelled', 'no_show') THEN NULL
-        WHEN getvariable('revenue_fill_basis') = 'net' THEN BWR.net_room_revenue_idr_amount
+        WHEN GETVARIABLE('revenue_fill_basis') = 'net' THEN BWR.net_room_revenue_idr_amount
         ELSE BWR.gross_room_revenue_idr_amount
       END
     ) AS revenue_idr_amount
@@ -167,7 +167,7 @@ SELECT
   BFR.net_room_revenue_idr_amount,
   BFR.revenue_idr_amount,
   CASE
-    WHEN list_contains(getvariable('revenue_statuses'), BFR.booking_status) THEN BFR.revenue_idr_amount
+    WHEN LIST_CONTAINS(GETVARIABLE('revenue_statuses'), BFR.booking_status) THEN BFR.revenue_idr_amount
     ELSE 0
   END AS recognised_revenue_idr_amount,
 
@@ -176,7 +176,7 @@ SELECT
   BFR.is_checkout_repaired,
 
   -- Lineage
-  getvariable('batch_id') AS batch_id,
+  GETVARIABLE('batch_id') AS batch_id,
   BFR.source_row_no
 FROM
   bookings_with_filled_revenue AS BFR;
@@ -184,7 +184,7 @@ FROM
 -- Data-quality issues for this batch's bookings.
 INSERT INTO meta.dq_issue (batch_id, source_table, source_row_no, business_key, rule_code, action, detail)
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   BTY.source_row_no,
   BTY.booking_id,
@@ -197,7 +197,7 @@ WHERE
   BTY.is_rejected
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   BTY.source_row_no,
   BTY.booking_id,
@@ -211,7 +211,7 @@ WHERE
   AND NOT BTY.is_rejected
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   STB.source_row_no,
   STB.booking_id,
@@ -224,20 +224,20 @@ WHERE
   STB.is_checkout_repaired
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   STB.source_row_no,
   STB.booking_id,
   'revenue_imputed',
   'repaired',
-  'TotalRevenue_IDR missing; filled with ' || getvariable('revenue_fill_basis') || ' room revenue'
+  'TotalRevenue_IDR missing; filled with ' || GETVARIABLE('revenue_fill_basis') || ' room revenue'
 FROM
   stg.bookings AS STB
 WHERE
   STB.is_revenue_imputed
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   BTY.source_row_no,
   BTY.booking_id,
@@ -251,7 +251,7 @@ WHERE
   AND BTY.version_rank = 1
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   BTY.source_row_no,
   BTY.booking_id,
@@ -265,7 +265,7 @@ WHERE
   AND BTY.version_rank = 1
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'bookings',
   STB.source_row_no,
   STB.booking_id,

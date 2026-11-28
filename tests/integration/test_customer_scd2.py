@@ -29,58 +29,10 @@ import csv
 import pytest
 
 from heyrcg import config, constants, pipeline
+from tests import helpers
 from tests.mocks.mock_data_factory import MockDataFactory
 
 SCENARIO_PATH = constants.PROJECT_DIR / "tests" / "mocks" / "data" / "scenarios" / "late_file_fixtures.yaml"
-
-
-def _fetch_scalar(connection, sql_text, parameters=None):
-    row = connection.execute(sql_text, parameters or []).fetchone()
-    return row[0]
-
-
-def _fetch_versions(connection, customer_id):
-    rows = connection.execute(
-        "SELECT loyalty_tier, CAST(valid_from AS VARCHAR), is_current FROM mart.dim_customer "
-        "WHERE customer_id = ? ORDER BY valid_from",
-        [customer_id],
-    ).fetchall()
-    return rows
-
-
-def _fetch_booking_tier(connection, booking_created_date, customer_id):
-    tier = _fetch_scalar(
-        connection,
-        "SELECT DCU.loyalty_tier FROM mart.fact_bookings AS FBK "
-        "INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FBK.customer_sk "
-        "WHERE DCU.customer_id = ? AND CAST(FBK.booking_created_at AS DATE) = CAST(? AS DATE)",
-        [customer_id, booking_created_date],
-    )
-    return tier
-
-
-def _write_customer_batch(directory, batch_id, customer_rows, booking_rows):
-    """Write delta_customers and delta_bookings files for one batch (bookings may be empty)."""
-    for entity in ("customers", "bookings"):
-        source_path = constants.DATA_DELTA_DIR / f"delta_{entity}_2024-04-01.csv"
-        with source_path.open(newline="", encoding="utf-8") as source_file:
-            header = next(csv.reader(source_file))
-        rows = customer_rows if entity == "customers" else booking_rows
-        with (directory / f"delta_{entity}_{batch_id}.csv").open("w", newline="", encoding="utf-8") as target_file:
-            writer = csv.DictWriter(target_file, fieldnames=header, restval="")
-            writer.writeheader()
-            writer.writerows(rows)
-
-
-def _apply_scenario(connection, directory, batches, batch_order=None):
-    batches_by_id = {batch["batch_id"]: batch for batch in batches}
-    ordered_ids = batch_order or [batch["batch_id"] for batch in batches]
-    summaries = []
-    for batch_id in ordered_ids:
-        batch = batches_by_id[batch_id]
-        _write_customer_batch(directory, batch_id, batch["customers"], batch.get("bookings", []))
-        summaries.append(pipeline.run_incremental(connection, config.PipelineConfig(), batch_id, directory))
-    return summaries
 
 
 @pytest.fixture
@@ -159,10 +111,12 @@ class TestScd2Delta:
         # Act
         orphan_row = connection.execute(
             "SELECT DCU.customer_id, DCU.is_inferred FROM mart.fact_bookings AS FBK "
-            "INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FBK.customer_sk WHERE FBK.booking_id = 'BKG-10047'"
+            "INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FBK.customer_sk "
+            "WHERE FBK.booking_id = 'BKG-10047'"
         ).fetchone()
         orphan_keys = connection.execute(
-            "SELECT list(business_key) FROM meta.dq_issue WHERE rule_code = 'orphan_customer_id' AND batch_id = '2024-04-01'"
+            "SELECT list(business_key) FROM meta.dq_issue "
+            "WHERE rule_code = 'orphan_customer_id' AND batch_id = '2024-04-01'"
         ).fetchone()[0]
 
         # Assert
@@ -189,7 +143,7 @@ class TestScd2Delta:
         connection, _ = delta_applied
 
         # Act
-        watermark = _fetch_scalar(
+        watermark = helpers.fetch_scalar(
             connection, "SELECT CAST(watermark_at AS VARCHAR) FROM meta.watermark WHERE source = 'customers'"
         )
 
@@ -212,7 +166,9 @@ class TestScd2LateFiles:
             ("Platinum", "2024-04-02 00:00:00", False),
             ("Silver", "2024-04-05 00:00:00", True),
         ]
-        assert _fetch_scalar(connection, "SELECT list(DISTINCT phone) FROM mart.dim_customer WHERE customer_id = 'CUST00017'") == ["08111111111"]
+        assert helpers.fetch_scalar(
+            connection, "SELECT list(DISTINCT phone) FROM mart.dim_customer WHERE customer_id = 'CUST00017'"
+        ) == ["08111111111"]
         assert _fetch_booking_tier(connection, "2024-04-03", "CUST00017") == "Platinum"
         assert _fetch_booking_tier(connection, "2024-04-06", "CUST00017") == "Silver"
         assert _fetch_booking_tier(connection, "2024-02-13", "CUST00017") == "Gold"
@@ -281,9 +237,10 @@ class TestScd2LateFiles:
 
         # Assert
         assert _fetch_versions(connection, "CUST00108") == [("Gold", "1900-01-01 00:00:00", True)]
-        num_conflicts = _fetch_scalar(
+        num_conflicts = helpers.fetch_scalar(
             connection,
-            "SELECT COUNT(*) FROM meta.dq_issue WHERE rule_code = 'tier_conflict_same_timestamp' AND business_key = 'CUST00108'",
+            "SELECT COUNT(*) FROM meta.dq_issue "
+            "WHERE rule_code = 'tier_conflict_same_timestamp' AND business_key = 'CUST00108'",
         )
         assert num_conflicts == 2
 
@@ -291,14 +248,17 @@ class TestScd2LateFiles:
         # Arrange
         connection, _ = delta_applied
         scenario = MockDataFactory.load_yaml(SCENARIO_PATH, "late_file.edge_case_inferred_upgrade")
-        booking_sk_before = _fetch_scalar(connection, "SELECT customer_sk FROM mart.fact_bookings WHERE booking_id = 'BKG-10047'")
+        booking_sk_before = helpers.fetch_scalar(
+            connection, "SELECT customer_sk FROM mart.fact_bookings WHERE booking_id = 'BKG-10047'"
+        )
 
         # Act
         _apply_scenario(connection, tmp_path, scenario["batches"])
 
         # Assert
         rows = connection.execute(
-            "SELECT customer_sk, loyalty_tier, is_inferred, full_name FROM mart.dim_customer WHERE customer_id = 'CUST19999'"
+            "SELECT customer_sk, loyalty_tier, is_inferred, full_name FROM mart.dim_customer "
+            "WHERE customer_id = 'CUST19999'"
         ).fetchall()
         assert rows == [(booking_sk_before, "Gold", False, "Customer 19999")]
 
@@ -320,10 +280,52 @@ def _fetch_customer_state(connection, customer_id):
 
 
 def _open_delta_applied_copy(initial_warehouse_path, tmp_path):
-    from tests.conftest import open_warehouse_copy
-
     copy_dir = tmp_path / "second_copy"
     copy_dir.mkdir()
-    connection = open_warehouse_copy(initial_warehouse_path, copy_dir)
+    connection = helpers.open_warehouse_copy(initial_warehouse_path, copy_dir)
     pipeline.run_incremental(connection, config.PipelineConfig(), "2024-04-01")
     return connection
+
+
+def _fetch_versions(connection, customer_id):
+    rows = connection.execute(
+        "SELECT loyalty_tier, CAST(valid_from AS VARCHAR), is_current FROM mart.dim_customer "
+        "WHERE customer_id = ? ORDER BY valid_from",
+        [customer_id],
+    ).fetchall()
+    return rows
+
+
+def _fetch_booking_tier(connection, booking_created_date, customer_id):
+    tier = helpers.fetch_scalar(
+        connection,
+        "SELECT DCU.loyalty_tier FROM mart.fact_bookings AS FBK "
+        "INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FBK.customer_sk "
+        "WHERE DCU.customer_id = ? AND CAST(FBK.booking_created_at AS DATE) = CAST(? AS DATE)",
+        [customer_id, booking_created_date],
+    )
+    return tier
+
+
+def _write_customer_batch(directory, batch_id, customer_rows, booking_rows):
+    """Write delta_customers and delta_bookings files for one batch (bookings may be empty)."""
+    for entity in ("customers", "bookings"):
+        source_path = constants.DATA_DELTA_DIR / f"delta_{entity}_2024-04-01.csv"
+        with source_path.open(newline="", encoding="utf-8") as source_file:
+            header = next(csv.reader(source_file))
+        rows = customer_rows if entity == "customers" else booking_rows
+        with (directory / f"delta_{entity}_{batch_id}.csv").open("w", newline="", encoding="utf-8") as target_file:
+            writer = csv.DictWriter(target_file, fieldnames=header, restval="")
+            writer.writeheader()
+            writer.writerows(rows)
+
+
+def _apply_scenario(connection, directory, batches, batch_order=None):
+    batches_by_id = {batch["batch_id"]: batch for batch in batches}
+    ordered_ids = batch_order or [batch["batch_id"] for batch in batches]
+    summaries = []
+    for batch_id in ordered_ids:
+        batch = batches_by_id[batch_id]
+        _write_customer_batch(directory, batch_id, batch["customers"], batch.get("bookings", []))
+        summaries.append(pipeline.run_incremental(connection, config.PipelineConfig(), batch_id, directory))
+    return summaries

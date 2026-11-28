@@ -3,7 +3,7 @@
 CREATE OR REPLACE SEQUENCE mart.seq_customer_sk START 1;
 
 CREATE OR REPLACE TABLE mart.dim_customer (
-  customer_sk INTEGER PRIMARY KEY DEFAULT nextval('mart.seq_customer_sk'),
+  customer_sk INTEGER PRIMARY KEY DEFAULT NEXTVAL('mart.seq_customer_sk'),
   customer_id VARCHAR NOT NULL,
   loyalty_tier VARCHAR NOT NULL,
   full_name VARCHAR,
@@ -20,8 +20,8 @@ CREATE OR REPLACE TABLE mart.dim_customer (
   is_inferred BOOLEAN NOT NULL DEFAULT FALSE,
   source_updated_at TIMESTAMP NOT NULL,
   batch_id VARCHAR NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp(),
-  updated_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP(),
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP()
 );
 
 INSERT INTO mart.dim_customer (
@@ -30,9 +30,9 @@ INSERT INTO mart.dim_customer (
 )
 VALUES (
   -1, 'UNKNOWN', 'Unknown', 'Unknown', 'Unknown', FALSE, 'Unknown', 'Unknown', 'Unknown',
-  CAST(getvariable('first_valid_from') AS TIMESTAMP),
-  CAST(getvariable('open_valid_to') AS TIMESTAMP), TRUE, 1, FALSE,
-  CAST(getvariable('initial_watermark_at') AS TIMESTAMP), getvariable('batch_id')
+  CAST(GETVARIABLE('first_valid_from') AS TIMESTAMP),
+  CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP), TRUE, 1, FALSE,
+  CAST(GETVARIABLE('initial_watermark_at') AS TIMESTAMP), GETVARIABLE('batch_id')
 );
 
 INSERT INTO mart.dim_customer (
@@ -49,13 +49,13 @@ SELECT
   STC.city,
   STC.nationality,
   STC.joined_date,
-  CAST(getvariable('first_valid_from') AS TIMESTAMP) AS valid_from,
-  CAST(getvariable('open_valid_to') AS TIMESTAMP) AS valid_to,
+  CAST(GETVARIABLE('first_valid_from') AS TIMESTAMP) AS valid_from,
+  CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP) AS valid_to,
   TRUE AS is_current,
   1 AS version_no,
   FALSE AS is_inferred,
   STC.source_updated_at,
-  getvariable('batch_id') AS batch_id
+  GETVARIABLE('batch_id') AS batch_id
 FROM
   stg.customers AS STC
 ORDER BY

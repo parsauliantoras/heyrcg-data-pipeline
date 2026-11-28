@@ -5,25 +5,25 @@ CREATE OR REPLACE TABLE stg.pos_typed AS
 WITH pos_batch_raw AS (
   SELECT
     RPT.source_row_no,
-    NULLIF(trim(RPT.pos_transaction_id), '') AS pos_transaction_id,
-    NULLIF(trim(RPT.customer_id), '') AS customer_id,
-    NULLIF(trim(RPT.outlet_name), '') AS outlet_name,
+    NULLIF(TRIM(RPT.pos_transaction_id), '') AS pos_transaction_id,
+    NULLIF(TRIM(RPT.customer_id), '') AS customer_id,
+    NULLIF(TRIM(RPT.outlet_name), '') AS outlet_name,
     stg.make_hotel_name(RPT.hotel_name) AS source_hotel_name,
-    trim(RPT.transaction_date) AS source_transaction_date,
-    lower(trim(RPT.item_name)) AS source_item_name,
-    NULLIF(trim(RPT.category), '') AS source_category,
-    lower(trim(RPT.payment_method)) AS source_payment_method,
+    TRIM(RPT.transaction_date) AS source_transaction_date,
+    LOWER(TRIM(RPT.item_name)) AS source_item_name,
+    NULLIF(TRIM(RPT.category), '') AS source_category,
+    LOWER(TRIM(RPT.payment_method)) AS source_payment_method,
     TRY_CAST(RPT.quantity AS INTEGER) AS quantity,
     stg.parse_amount(RPT.unit_price) AS source_unit_price_amount,
     stg.parse_amount(RPT.total_amount) AS total_amount_idr,
-    hash(
+    HASH(
       RPT.pos_transaction_id, RPT.outlet_name, RPT.hotel_name, RPT.transaction_date, RPT.customer_id,
       RPT.item_name, RPT.category, RPT.quantity, RPT.unit_price, RPT.total_amount, RPT.payment_method, RPT.staff_id
     ) AS row_content_hash
   FROM
     raw.pos_transactions AS RPT
   WHERE
-    RPT.batch_id = getvariable('batch_id')
+    RPT.batch_id = GETVARIABLE('batch_id')
 ),
 
 pos_with_dates AS (
@@ -32,16 +32,16 @@ pos_with_dates AS (
   SELECT
     PBR.*,
     CASE
-      WHEN regexp_full_match(PBR.source_transaction_date, '\d{4}-\d{2}-\d{2}')
-        THEN TRY_CAST(try_strptime(PBR.source_transaction_date, '%Y-%m-%d') AS DATE)
-      WHEN regexp_full_match(PBR.source_transaction_date, '\d{8}')
-        THEN TRY_CAST(try_strptime(PBR.source_transaction_date, '%Y%m%d') AS DATE)
-      WHEN regexp_full_match(PBR.source_transaction_date, '\d{1,2} [A-Za-z]{3} \d{4}')
-        THEN TRY_CAST(try_strptime(PBR.source_transaction_date, '%d %b %Y') AS DATE)
-      WHEN regexp_full_match(PBR.source_transaction_date, '\d{2}-\d{2}-\d{4}')
-        THEN TRY_CAST(try_strptime(PBR.source_transaction_date, '%m-%d-%Y') AS DATE)
-      WHEN regexp_full_match(PBR.source_transaction_date, '\d{2}/\d{2}/\d{4}')
-        THEN TRY_CAST(try_strptime(PBR.source_transaction_date, '%d/%m/%Y') AS DATE)
+      WHEN REGEXP_FULL_MATCH(PBR.source_transaction_date, '\d{4}-\d{2}-\d{2}')
+        THEN TRY_CAST(TRY_STRPTIME(PBR.source_transaction_date, '%Y-%m-%d') AS DATE)
+      WHEN REGEXP_FULL_MATCH(PBR.source_transaction_date, '\d{8}')
+        THEN TRY_CAST(TRY_STRPTIME(PBR.source_transaction_date, '%Y%m%d') AS DATE)
+      WHEN REGEXP_FULL_MATCH(PBR.source_transaction_date, '\d{1,2} [A-Za-z]{3} \d{4}')
+        THEN TRY_CAST(TRY_STRPTIME(PBR.source_transaction_date, '%d %b %Y') AS DATE)
+      WHEN REGEXP_FULL_MATCH(PBR.source_transaction_date, '\d{2}-\d{2}-\d{4}')
+        THEN TRY_CAST(TRY_STRPTIME(PBR.source_transaction_date, '%m-%d-%Y') AS DATE)
+      WHEN REGEXP_FULL_MATCH(PBR.source_transaction_date, '\d{2}/\d{2}/\d{4}')
+        THEN TRY_CAST(TRY_STRPTIME(PBR.source_transaction_date, '%d/%m/%Y') AS DATE)
     END AS transaction_date
   FROM
     pos_batch_raw AS PBR
@@ -50,7 +50,7 @@ pos_with_dates AS (
 outlet_hotel_map AS (
   SELECT
     PWD.outlet_name,
-    min(PWD.source_hotel_name) AS hotel_name,
+    MIN(PWD.source_hotel_name) AS hotel_name,
     COUNT(DISTINCT PWD.source_hotel_name) AS num_hotels
   FROM
     pos_with_dates AS PWD
@@ -88,7 +88,7 @@ SELECT
   PWD.total_amount_idr,
 
   -- Flags
-  PWD.transaction_date >= CAST(getvariable('extract_date') AS DATE) AS is_after_extract,
+  PWD.transaction_date >= CAST(GETVARIABLE('extract_date') AS DATE) AS is_after_extract,
   PWD.source_unit_price_amount IS NULL AND PWD.total_amount_idr IS NOT NULL AS is_unit_price_imputed,
   PWD.source_hotel_name IS NULL AND OHM.hotel_name IS NOT NULL AS is_hotel_from_outlet,
   COALESCE(OHM.num_hotels, 0) > 1 AS is_outlet_hotel_conflict,
@@ -144,7 +144,7 @@ SELECT
   PTY.is_unit_price_imputed,
 
   -- Lineage
-  getvariable('batch_id') AS batch_id,
+  GETVARIABLE('batch_id') AS batch_id,
   PTY.source_row_no
 FROM
   stg.pos_typed AS PTY
@@ -152,48 +152,136 @@ WHERE
   PTY.version_rank = 1
   AND NOT PTY.is_rejected;
 
+-- Data-quality issues for this batch's POS lines.
 INSERT INTO meta.dq_issue (batch_id, source_table, source_row_no, business_key, rule_code, action, detail)
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'pos_unparsable_date', 'rejected', 'id missing or date in no known format: ' || COALESCE(PTY.source_transaction_date, 'NULL')
-FROM stg.pos_typed AS PTY
-WHERE PTY.is_rejected
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'pos_unparsable_date',
+  'rejected',
+  'id missing or date in no known format: ' || COALESCE(PTY.source_transaction_date, 'NULL')
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.is_rejected
 UNION ALL
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'pos_deduplicated', 'deduplicated', 'another row with this pos_transaction_id in the batch was kept'
-FROM stg.pos_typed AS PTY
-WHERE PTY.version_rank > 1 AND NOT PTY.is_rejected
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'pos_deduplicated',
+  'deduplicated',
+  'another row with this pos_transaction_id in the batch was kept'
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.version_rank > 1
+  AND NOT PTY.is_rejected
 UNION ALL
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'pos_conflicting_duplicate', 'flagged', 'duplicate rows with different content; last row kept'
-FROM stg.pos_typed AS PTY
-WHERE PTY.is_conflicting_duplicate AND PTY.version_rank = 1 AND NOT PTY.is_rejected
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'pos_conflicting_duplicate',
+  'flagged',
+  'duplicate rows with different content; last row kept'
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.is_conflicting_duplicate
+  AND PTY.version_rank = 1
+  AND NOT PTY.is_rejected
 UNION ALL
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'unit_price_imputed', 'repaired', 'unit_price missing; set to total_amount / quantity'
-FROM stg.pos_typed AS PTY
-WHERE PTY.is_unit_price_imputed AND PTY.version_rank = 1 AND NOT PTY.is_rejected
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'unit_price_imputed',
+  'repaired',
+  'unit_price missing; set to total_amount / quantity'
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.is_unit_price_imputed
+  AND PTY.version_rank = 1
+  AND NOT PTY.is_rejected
 UNION ALL
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'hotel_from_outlet', 'repaired', 'hotel_name missing; taken from outlet ' || PTY.outlet_name
-FROM stg.pos_typed AS PTY
-WHERE PTY.is_hotel_from_outlet AND PTY.version_rank = 1 AND NOT PTY.is_rejected
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'hotel_from_outlet',
+  'repaired',
+  'hotel_name missing; taken from outlet ' || PTY.outlet_name
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.is_hotel_from_outlet
+  AND PTY.version_rank = 1
+  AND NOT PTY.is_rejected
 UNION ALL
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'outlet_hotel_conflict', 'flagged', 'outlet ' || PTY.outlet_name || ' appears with more than one hotel'
-FROM stg.pos_typed AS PTY
-WHERE PTY.is_outlet_hotel_conflict AND PTY.version_rank = 1 AND NOT PTY.is_rejected
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'outlet_hotel_conflict',
+  'flagged',
+  'outlet ' || PTY.outlet_name || ' appears with more than one hotel'
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.is_outlet_hotel_conflict
+  AND PTY.version_rank = 1
+  AND NOT PTY.is_rejected
 UNION ALL
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'unmapped_product', 'flagged', 'item not in seeds/product_map.csv: ' || COALESCE(PTY.source_item_name, 'NULL')
-FROM stg.pos_typed AS PTY
-WHERE PTY.is_product_unmapped AND PTY.version_rank = 1 AND NOT PTY.is_rejected
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'unmapped_product',
+  'flagged',
+  'item not in seeds/product_map.csv: ' || COALESCE(PTY.source_item_name, 'NULL')
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.is_product_unmapped
+  AND PTY.version_rank = 1
+  AND NOT PTY.is_rejected
 UNION ALL
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'category_mismatch', 'flagged', 'source category ' || PTY.source_category || ' differs from product category ' || PTY.category
-FROM stg.pos_typed AS PTY
-WHERE PTY.is_category_mismatch AND PTY.version_rank = 1 AND NOT PTY.is_rejected
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'category_mismatch',
+  'flagged',
+  'source category ' || PTY.source_category || ' differs from product category ' || PTY.category
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.is_category_mismatch
+  AND PTY.version_rank = 1
+  AND NOT PTY.is_rejected
 UNION ALL
-SELECT getvariable('batch_id'), 'pos_transactions', PTY.source_row_no, PTY.pos_transaction_id,
-  'unmapped_payment_method', 'flagged', 'payment method not in seeds/payment_method_map.csv: ' || PTY.source_payment_method
-FROM stg.pos_typed AS PTY
-WHERE PTY.is_payment_method_unmapped AND PTY.version_rank = 1 AND NOT PTY.is_rejected;
+SELECT
+  GETVARIABLE('batch_id'),
+  'pos_transactions',
+  PTY.source_row_no,
+  PTY.pos_transaction_id,
+  'unmapped_payment_method',
+  'flagged',
+  'payment method not in seeds/payment_method_map.csv: ' || PTY.source_payment_method
+FROM
+  stg.pos_typed AS PTY
+WHERE
+  PTY.is_payment_method_unmapped
+  AND PTY.version_rank = 1
+  AND NOT PTY.is_rejected;

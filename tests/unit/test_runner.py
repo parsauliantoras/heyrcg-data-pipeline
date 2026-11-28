@@ -62,9 +62,7 @@ class TestSqlRunner:
         sql_runner.set_variables({"statuses": ["confirmed", "checked_in"]})
 
         # Assert
-        rows = duckdb_connection_happy.execute(
-            "SELECT UNNEST(getvariable('statuses')) ORDER BY 1"
-        ).fetchall()
+        rows = duckdb_connection_happy.execute("SELECT UNNEST(getvariable('statuses')) ORDER BY 1").fetchall()
         assert rows == [("checked_in",), ("confirmed",)]
 
     def test_set_variables_quotes_strings(self, duckdb_connection_happy):

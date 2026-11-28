@@ -38,9 +38,10 @@ def run_initial(connection: duckdb.DuckDBPyConnection, pipeline_config: config.P
         with runner.transaction(connection):
             _reset_warehouse(connection, sql_runner)
             summary = _build_initial(connection, sql_runner, pipeline_config)
-            _write_run_log(connection, summary, "succeeded", started_at)
+            _write_run_log(connection, summary, constants.RunStatus.SUCCEEDED, started_at)
     except Exception:
-        _write_failed_run_log(connection, RunSummary(batch_id=constants.INITIAL_BATCH_ID, command="initial"), started_at)
+        failed_summary = RunSummary(batch_id=constants.INITIAL_BATCH_ID, command=constants.Command.INITIAL)
+        _write_failed_run_log(connection, failed_summary, started_at)
         raise
     return summary
 
@@ -63,9 +64,10 @@ def run_incremental(
     try:
         with runner.transaction(connection):
             summary = _apply_batch(connection, sql_runner, pipeline_config, batch_id, delta_files)
-            _write_run_log(connection, summary, "succeeded", started_at)
+            _write_run_log(connection, summary, constants.RunStatus.SUCCEEDED, started_at)
     except Exception:
-        _write_failed_run_log(connection, RunSummary(batch_id=batch_id, command="incremental"), started_at)
+        failed_summary = RunSummary(batch_id=batch_id, command=constants.Command.INCREMENTAL)
+        _write_failed_run_log(connection, failed_summary, started_at)
         raise
     return summary
 
@@ -76,10 +78,7 @@ def rebuild(
     from_batch_id: str | None = None,
     delta_dir: Path = constants.DATA_DELTA_DIR,
 ) -> list[RunSummary]:
-    """Rebuild staging and mart from raw: the initial batch, then every landed delta batch in order.
-
-    With from_batch_id, that batch and later ones are first re-landed from delta_dir (corrected files).
-    """
+    """Rebuild staging and mart from raw by replaying every batch; see README §7 for --from."""
     started_at = datetime.datetime.now()
     _assert_initial_load_exists(connection)
     sql_runner = runner.SqlRunner(connection)
@@ -87,10 +86,13 @@ def rebuild(
         with runner.transaction(connection):
             summaries = _replay_all_batches(connection, sql_runner, pipeline_config, from_batch_id, delta_dir)
             for summary in summaries:
-                rebuild_summary = RunSummary(batch_id=summary.batch_id, command="rebuild", counts=summary.counts)
-                _write_run_log(connection, rebuild_summary, "succeeded", started_at)
+                rebuild_summary = RunSummary(
+                    batch_id=summary.batch_id, command=constants.Command.REBUILD, counts=summary.counts
+                )
+                _write_run_log(connection, rebuild_summary, constants.RunStatus.SUCCEEDED, started_at)
     except Exception:
-        _write_failed_run_log(connection, RunSummary(batch_id=from_batch_id or "all", command="rebuild"), started_at)
+        failed_summary = RunSummary(batch_id=from_batch_id or "all", command=constants.Command.REBUILD)
+        _write_failed_run_log(connection, failed_summary, started_at)
         raise
     return summaries
 
@@ -149,7 +151,7 @@ def _apply_batch_from_raw(
 ) -> RunSummary:
     """Stage an already landed batch and apply it: SCD2, MERGE, reports, checks, watermarks."""
     _set_batch_variables(sql_runner, pipeline_config, batch_id, parse_batch_extract_date(batch_id))
-    sql_runner.run_directory(constants.SQL_DIR / "20_staging")
+    sql_runner.run_directory(constants.STAGING_SQL_DIR)
     for relative_path in constants.FACT_SOURCE_SQL_FILES + constants.INCREMENTAL_SQL_FILES_BEFORE_MERGE:
         sql_runner.run_file(constants.SQL_DIR / relative_path)
     merge_actions = sql_runner.run_file_returning(constants.SQL_DIR / constants.BOOKINGS_MERGE_SQL_FILE)
@@ -157,11 +159,11 @@ def _apply_batch_from_raw(
     for relative_path in constants.INCREMENTAL_SQL_FILES_AFTER_MERGE:
         sql_runner.run_file(constants.SQL_DIR / relative_path)
     sql_runner.set_variables({"snapshot_name": f"after_{batch_id}"})
-    sql_runner.run_directory(constants.SQL_DIR / "50_reports")
+    sql_runner.run_directory(constants.REPORTS_SQL_DIR)
     checks.assert_checks_pass(connection)
     sql_runner.run_file(constants.SQL_DIR / constants.WATERMARK_SQL_FILE)
     counts = _collect_incremental_counts(connection, batch_id)
-    summary = RunSummary(batch_id=batch_id, command="incremental", counts=counts)
+    summary = RunSummary(batch_id=batch_id, command=constants.Command.INCREMENTAL, counts=counts)
     return summary
 
 
@@ -185,10 +187,10 @@ def _build_initial_from_raw(
 ) -> RunSummary:
     """Stage the landed initial batch, build the mart, seed watermarks, check and snapshot."""
     _set_batch_variables(sql_runner, pipeline_config, constants.INITIAL_BATCH_ID, constants.EXTRACT_DATE)
-    sql_runner.run_directory(constants.SQL_DIR / "20_staging")
-    sql_runner.run_directory(constants.SQL_DIR / "30_mart")
+    sql_runner.run_directory(constants.STAGING_SQL_DIR)
+    sql_runner.run_directory(constants.MART_SQL_DIR)
     sql_runner.set_variables({"snapshot_name": "after_initial"})
-    sql_runner.run_directory(constants.SQL_DIR / "50_reports")
+    sql_runner.run_directory(constants.REPORTS_SQL_DIR)
     checks.assert_checks_pass(connection)
     counts = {
         "fact_bookings_rows": _count_rows(connection, "mart.fact_bookings"),
@@ -196,7 +198,7 @@ def _build_initial_from_raw(
         "dim_customer_rows": _count_rows(connection, "mart.dim_customer"),
         "dq_issue_rows": _count_rows(connection, "meta.dq_issue"),
     }
-    summary = RunSummary(batch_id=constants.INITIAL_BATCH_ID, command="initial", counts=counts)
+    summary = RunSummary(batch_id=constants.INITIAL_BATCH_ID, command=constants.Command.INITIAL, counts=counts)
     return summary
 
 
@@ -224,7 +226,9 @@ def _assert_batch_not_conflicting(
             {"batch_id": batch_id},
         ).fetchall()
     )
-    new_checksums = {str(source_table): landing.compute_file_checksum(path) for source_table, path in delta_files.items()}
+    new_checksums = {
+        str(source_table): landing.compute_file_checksum(csv_path) for source_table, csv_path in delta_files.items()
+    }
     changed_tables = [
         source_table
         for source_table, checksum in new_checksums.items()
@@ -324,19 +328,19 @@ def _list_landed_delta_batches(connection: duckdb.DuckDBPyConnection) -> list[st
 
 def _reset_mart(connection: duckdb.DuckDBPyConnection, sql_runner: runner.SqlRunner) -> None:
     """Drop staging and mart and clear derived metadata; raw and landed_file stay as the source of truth."""
-    for schema_name in ("mart", "stg"):
+    for schema_name in constants.DERIVED_SCHEMAS:
         connection.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE")
-    for table_name in ("meta.watermark", "meta.dq_issue", "meta.report_snapshot", "meta.batch_reconciliation"):
+    for table_name in constants.DERIVED_META_TABLES:
         connection.execute(f"DELETE FROM {table_name}")
-    sql_runner.run_file(constants.SQL_DIR / "00_meta" / "01_schemas.sql")
+    sql_runner.run_file(constants.SCHEMAS_SQL_FILE)
 
 
 def _reset_warehouse(connection: duckdb.DuckDBPyConnection, sql_runner: runner.SqlRunner) -> None:
     """Drop every pipeline schema and create the meta and raw tables again."""
-    for schema_name in ("mart", "stg", "raw", "meta"):
+    for schema_name in constants.ALL_SCHEMAS:
         connection.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE")
-    sql_runner.run_directory(constants.SQL_DIR / "00_meta")
-    sql_runner.run_directory(constants.SQL_DIR / "10_raw")
+    sql_runner.run_directory(constants.META_SQL_DIR)
+    sql_runner.run_directory(constants.RAW_SQL_DIR)
 
 
 def _set_batch_variables(
@@ -368,13 +372,13 @@ def _write_failed_run_log(
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'meta' AND table_name = 'run_log'"
     ).fetchone()[0]
     if num_run_log_tables:
-        _write_run_log(connection, summary, "failed", started_at)
+        _write_run_log(connection, summary, constants.RunStatus.FAILED, started_at)
 
 
 def _write_run_log(
     connection: duckdb.DuckDBPyConnection,
     summary: RunSummary,
-    status: str,
+    status: constants.RunStatus,
     started_at: datetime.datetime,
 ) -> None:
     """Append one row to meta.run_log."""
@@ -383,8 +387,8 @@ def _write_run_log(
         "VALUES ($batch_id, $command, $status, $started_at, current_localtimestamp(), $counts)",
         {
             "batch_id": summary.batch_id,
-            "command": summary.command,
-            "status": status,
+            "command": str(summary.command),
+            "status": str(status),
             "started_at": started_at,
             "counts": json.dumps(summary.counts),
         },

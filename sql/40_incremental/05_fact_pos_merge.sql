@@ -17,7 +17,7 @@ WHEN MATCHED AND FPS.row_hash IS DISTINCT FROM FPT.row_hash THEN UPDATE SET
   is_unit_price_imputed = FPS.is_unit_price_imputed,
   row_hash = FPS.row_hash,
   batch_id = FPS.batch_id,
-  updated_at = current_localtimestamp()
+  updated_at = CURRENT_LOCALTIMESTAMP()
 WHEN NOT MATCHED THEN INSERT (
   pos_transaction_id, customer_sk, hotel_sk, transaction_date_key, product_sk, outlet_name, payment_method,
   quantity, unit_price_amount, total_amount_idr, is_after_extract, is_unit_price_imputed, row_hash, batch_id,
@@ -25,5 +25,5 @@ WHEN NOT MATCHED THEN INSERT (
 ) VALUES (
   FPS.pos_transaction_id, FPS.customer_sk, FPS.hotel_sk, FPS.transaction_date_key, FPS.product_sk, FPS.outlet_name,
   FPS.payment_method, FPS.quantity, FPS.unit_price_amount, FPS.total_amount_idr, FPS.is_after_extract,
-  FPS.is_unit_price_imputed, FPS.row_hash, FPS.batch_id, current_localtimestamp(), current_localtimestamp()
+  FPS.is_unit_price_imputed, FPS.row_hash, FPS.batch_id, CURRENT_LOCALTIMESTAMP(), CURRENT_LOCALTIMESTAMP()
 );

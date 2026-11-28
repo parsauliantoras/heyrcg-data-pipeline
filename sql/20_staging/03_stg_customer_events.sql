@@ -1,69 +1,63 @@
 -- Tier events of the batch for the SCD2 step: every distinct (customer_id, event time, tier).
 -- Exact duplicates collapse here; chained changes are kept. Same time with different tiers is quarantined.
 
+-- Customer and time pairs that carry more than one tier: no tier change is applied for them.
+CREATE OR REPLACE TABLE stg.customer_event_conflicts AS
+SELECT
+  CTY.customer_id,
+  CTY.source_updated_at AS event_at
+FROM
+  stg.customers_typed AS CTY
+WHERE
+  NOT CTY.is_rejected
+GROUP BY
+  CTY.customer_id,
+  CTY.source_updated_at
+HAVING
+  COUNT(DISTINCT CTY.loyalty_tier) > 1;
+
 CREATE OR REPLACE TABLE stg.customer_events AS
-WITH customer_events_distinct AS (
-  SELECT
-    CTY.customer_id,
-    CTY.source_updated_at AS event_at,
-    CTY.loyalty_tier,
-    max(CTY.source_row_no) AS source_row_no
-  FROM
-    stg.customers_typed AS CTY
-  WHERE
-    NOT CTY.is_rejected
-  GROUP BY
-    CTY.customer_id,
-    CTY.source_updated_at,
-    CTY.loyalty_tier
-),
-
-customer_events_with_conflict AS (
-  SELECT
-    CED.*,
-    COUNT(*) OVER (PARTITION BY CED.customer_id, CED.event_at) > 1 AS is_tier_conflict
-  FROM
-    customer_events_distinct AS CED
-)
-
 SELECT
   -- Customer Identifiers
-  CEC.customer_id,
+  CTY.customer_id,
 
   -- Temporal
-  CEC.event_at,
+  CTY.source_updated_at AS event_at,
 
   -- Descriptive Attributes
-  CEC.loyalty_tier,
+  CTY.loyalty_tier,
 
   -- Lineage
-  getvariable('batch_id') AS batch_id,
-  CEC.source_row_no
+  GETVARIABLE('batch_id') AS batch_id,
+  MAX(CTY.source_row_no) AS source_row_no
 FROM
-  customer_events_with_conflict AS CEC
+  stg.customers_typed AS CTY
+LEFT JOIN
+  stg.customer_event_conflicts AS CEC
+  ON CEC.customer_id = CTY.customer_id
+  AND CEC.event_at = CTY.source_updated_at
 WHERE
-  NOT CEC.is_tier_conflict;
+  NOT CTY.is_rejected
+  AND CEC.customer_id IS NULL
+GROUP BY
+  CTY.customer_id,
+  CTY.source_updated_at,
+  CTY.loyalty_tier;
 
 INSERT INTO meta.dq_issue (batch_id, source_table, source_row_no, business_key, rule_code, action, detail)
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'customers',
-  CED.source_row_no,
-  CED.customer_id,
+  CTY.source_row_no,
+  CTY.customer_id,
   'tier_conflict_same_timestamp',
   'skipped',
-  'different tiers with the same updated_at ' || CAST(CED.event_at AS VARCHAR) || '; no tier change applied'
+  'different tiers with the same updated_at ' || CAST(CTY.source_updated_at AS VARCHAR) || '; no tier change applied'
 FROM
-  (
-    SELECT
-      CTY.customer_id,
-      CTY.source_updated_at AS event_at,
-      CTY.source_row_no,
-      COUNT(DISTINCT CTY.loyalty_tier) OVER (PARTITION BY CTY.customer_id, CTY.source_updated_at) AS num_tiers
-    FROM
-      stg.customers_typed AS CTY
-    WHERE
-      NOT CTY.is_rejected
-  ) AS CED
+  stg.customers_typed AS CTY
+INNER JOIN
+  stg.customer_event_conflicts AS CEC
+  ON CEC.customer_id = CTY.customer_id
+  AND CEC.event_at = CTY.source_updated_at
 WHERE
-  CED.num_tiers > 1;
+  NOT CTY.is_rejected;

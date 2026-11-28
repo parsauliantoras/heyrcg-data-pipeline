@@ -21,8 +21,11 @@ class CheckFailedError(Exception):
 
 def find_check_failures(connection: duckdb.DuckDBPyConnection) -> list[CheckFailure]:
     """Run every check file and return the ones with violations."""
-    check_paths = sorted((constants.SQL_DIR / "90_checks").glob("*.sql"))
-    violation_counts = {path.stem: _count_violations(connection, path.read_text(encoding="utf-8")) for path in check_paths}
+    check_paths = sorted(constants.CHECKS_SQL_DIR.glob("*.sql"))
+    violation_counts = {
+        check_path.stem: _count_violations(connection, check_path.read_text(encoding="utf-8"))
+        for check_path in check_paths
+    }
     check_failures = [
         CheckFailure(check_name=check_name, num_violations=num_violations)
         for check_name, num_violations in violation_counts.items()

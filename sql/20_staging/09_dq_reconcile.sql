@@ -3,7 +3,7 @@
 -- reported. Merge-level skips (stale updates) are 'skipped', not 'rejected': those rows were staged.
 DELETE FROM meta.batch_reconciliation
 WHERE
-  batch_id = getvariable('batch_id');
+  batch_id = GETVARIABLE('batch_id');
 
 INSERT INTO meta.batch_reconciliation (
   batch_id,
@@ -21,7 +21,7 @@ WITH raw_row_counts AS (
   FROM
     raw.bookings AS RBK
   WHERE
-    RBK.batch_id = getvariable('batch_id')
+    RBK.batch_id = GETVARIABLE('batch_id')
   UNION ALL
   SELECT
     'customers',
@@ -29,7 +29,7 @@ WITH raw_row_counts AS (
   FROM
     raw.customers AS RCU
   WHERE
-    RCU.batch_id = getvariable('batch_id')
+    RCU.batch_id = GETVARIABLE('batch_id')
   UNION ALL
   SELECT
     'pos_transactions',
@@ -37,7 +37,7 @@ WITH raw_row_counts AS (
   FROM
     raw.pos_transactions AS RPT
   WHERE
-    RPT.batch_id = getvariable('batch_id')
+    RPT.batch_id = GETVARIABLE('batch_id')
 ),
 
 staged_row_counts AS (
@@ -68,13 +68,13 @@ dq_row_counts AS (
   FROM
     meta.dq_issue AS DQI
   WHERE
-    DQI.batch_id = getvariable('batch_id')
+    DQI.batch_id = GETVARIABLE('batch_id')
   GROUP BY
     DQI.source_table
 )
 
 SELECT
-  getvariable('batch_id') AS batch_id,
+  GETVARIABLE('batch_id') AS batch_id,
   RRC.source_table,
   RRC.num_raw,
   COALESCE(SRC.num_staged, 0) AS num_staged,

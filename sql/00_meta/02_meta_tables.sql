@@ -2,14 +2,14 @@
 CREATE TABLE IF NOT EXISTS meta.watermark (
   source VARCHAR PRIMARY KEY,
   watermark_at TIMESTAMP NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp(),
-  updated_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP(),
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP()
 );
 
 CREATE SEQUENCE IF NOT EXISTS meta.seq_run_id START 1;
 
 CREATE TABLE IF NOT EXISTS meta.run_log (
-  run_id INTEGER PRIMARY KEY DEFAULT nextval('meta.seq_run_id'),
+  run_id INTEGER PRIMARY KEY DEFAULT NEXTVAL('meta.seq_run_id'),
   batch_id VARCHAR NOT NULL,
   command VARCHAR NOT NULL,
   status VARCHAR NOT NULL,
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS meta.landed_file (
   source_file VARCHAR NOT NULL,
   checksum_sha256 VARCHAR NOT NULL,
   num_rows INTEGER NOT NULL,
-  landed_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp(),
+  landed_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP(),
   PRIMARY KEY (batch_id, source_table)
 );
 
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS meta.dq_issue (
   rule_code VARCHAR NOT NULL,
   action VARCHAR NOT NULL,
   detail VARCHAR,
-  created_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP()
 );
 
 CREATE TABLE IF NOT EXISTS meta.report_snapshot (
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS meta.report_snapshot (
   room_revenue_idr_amount DECIMAL(18, 2),
   fnb_revenue_idr_amount DECIMAL(18, 2),
   total_revenue_idr_amount DECIMAL(18, 2),
-  created_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP()
 );
 
 CREATE TABLE IF NOT EXISTS meta.batch_reconciliation (
@@ -59,6 +59,6 @@ CREATE TABLE IF NOT EXISTS meta.batch_reconciliation (
   num_rejected INTEGER NOT NULL,
   num_deduplicated INTEGER NOT NULL,
   is_balanced BOOLEAN NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp(),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP(),
   PRIMARY KEY (batch_id, source_table)
 );

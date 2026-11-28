@@ -5,19 +5,20 @@ CREATE OR REPLACE TABLE stg.customers_typed AS
 WITH customers_batch_raw AS (
   SELECT
     RCU.source_row_no,
-    NULLIF(trim(RCU.customer_id), '') AS customer_id,
-    NULLIF(trim(RCU.full_name), '') AS full_name,
-    NULLIF(lower(trim(RCU.email)), '') AS email,
-    NULLIF(trim(RCU.phone), '') AS phone,
-    NULLIF(trim(RCU.city), '') AS city,
-    NULLIF(trim(RCU.nationality), '') AS nationality,
+    NULLIF(TRIM(RCU.customer_id), '') AS customer_id,
+    NULLIF(TRIM(RCU.full_name), '') AS full_name,
+    NULLIF(LOWER(TRIM(RCU.email)), '') AS email,
+    COALESCE(REGEXP_FULL_MATCH(LOWER(TRIM(RCU.email)), '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}'), FALSE) AS is_email_valid,
+    NULLIF(TRIM(RCU.phone), '') AS phone,
+    NULLIF(TRIM(RCU.city), '') AS city,
+    NULLIF(TRIM(RCU.nationality), '') AS nationality,
     TRY_CAST(RCU.joined_date AS DATE) AS joined_date,
-    NULLIF(lower(trim(RCU.loyalty_tier)), '') AS source_loyalty_tier,
-    COALESCE(TRY_CAST(RCU.updated_at AS TIMESTAMP), CAST(getvariable('initial_watermark_at') AS TIMESTAMP)) AS source_updated_at
+    NULLIF(LOWER(TRIM(RCU.loyalty_tier)), '') AS source_loyalty_tier,
+    COALESCE(TRY_CAST(RCU.updated_at AS TIMESTAMP), CAST(GETVARIABLE('initial_watermark_at') AS TIMESTAMP)) AS source_updated_at
   FROM
     raw.customers AS RCU
   WHERE
-    RCU.batch_id = getvariable('batch_id')
+    RCU.batch_id = GETVARIABLE('batch_id')
 )
 
 SELECT
@@ -32,7 +33,7 @@ SELECT
   -- Descriptive Attributes
   CBR.full_name,
   CBR.email,
-  COALESCE(regexp_full_match(CBR.email, '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}'), FALSE) AS is_email_valid,
+  CBR.is_email_valid,
   CBR.phone,
   CBR.city,
   CBR.nationality,
@@ -46,10 +47,10 @@ SELECT
     PARTITION BY CBR.customer_id
     ORDER BY
       CBR.source_updated_at DESC NULLS LAST,
-      COALESCE(regexp_full_match(CBR.email, '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}'), FALSE) DESC,
-      (CBR.full_name IS NOT NULL)::INT + (CBR.email IS NOT NULL)::INT + (CBR.phone IS NOT NULL)::INT
-        + (CBR.city IS NOT NULL)::INT + (CBR.nationality IS NOT NULL)::INT + (CBR.joined_date IS NOT NULL)::INT
-        + (CBR.source_loyalty_tier IS NOT NULL)::INT DESC,
+      CBR.is_email_valid DESC,
+      CAST(CBR.full_name IS NOT NULL AS INTEGER) + CAST(CBR.email IS NOT NULL AS INTEGER) + CAST(CBR.phone IS NOT NULL AS INTEGER)
+        + CAST(CBR.city IS NOT NULL AS INTEGER) + CAST(CBR.nationality IS NOT NULL AS INTEGER) + CAST(CBR.joined_date IS NOT NULL AS INTEGER)
+        + CAST(CBR.source_loyalty_tier IS NOT NULL AS INTEGER) DESC,
       CBR.source_row_no DESC
   ) AS survivor_rank
 FROM
@@ -77,7 +78,7 @@ SELECT
   CTY.loyalty_tier,
 
   -- Lineage
-  getvariable('batch_id') AS batch_id,
+  GETVARIABLE('batch_id') AS batch_id,
   CTY.source_row_no
 FROM
   stg.customers_typed AS CTY
@@ -87,7 +88,7 @@ WHERE
 
 INSERT INTO meta.dq_issue (batch_id, source_table, source_row_no, business_key, rule_code, action, detail)
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'customers',
   CTY.source_row_no,
   CTY.customer_id,
@@ -100,7 +101,7 @@ WHERE
   CTY.is_rejected
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'customers',
   CTY.source_row_no,
   CTY.customer_id,
@@ -114,7 +115,7 @@ WHERE
   AND NOT CTY.is_rejected
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'customers',
   STC.source_row_no,
   STC.customer_id,
@@ -127,7 +128,7 @@ WHERE
   NOT STC.is_email_valid
 UNION ALL
 SELECT
-  getvariable('batch_id'),
+  GETVARIABLE('batch_id'),
   'customers',
   CTY.source_row_no,
   CTY.customer_id,

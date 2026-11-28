@@ -41,8 +41,7 @@ def land_file(
     """Replace the batch's rows in raw.<source_table> with the CSV's rows, matched by header name."""
     checksum_sha256 = compute_file_checksum(csv_path)
     connection.execute(
-        "CREATE OR REPLACE TEMP TABLE landing_file AS "
-        "SELECT * FROM read_csv($path, all_varchar = true, header = true)",
+        "CREATE OR REPLACE TEMP TABLE landing_file AS SELECT * FROM read_csv($path, all_varchar = true, header = true)",
         {"path": str(csv_path)},
     )
     select_list = _build_select_list(connection, source_table)
@@ -88,9 +87,7 @@ def discover_initial_files(directory: Path) -> dict[SourceTable, Path]:
 
 def discover_delta_files(directory: Path, batch_id: str) -> dict[SourceTable, Path]:
     """Map each source table to its delta_<entity>_<batch_id>.csv file in the directory."""
-    candidate_paths = {
-        source_table: directory / f"delta_{source_table}_{batch_id}.csv" for source_table in SourceTable
-    }
+    candidate_paths = {source_table: directory / f"delta_{source_table}_{batch_id}.csv" for source_table in SourceTable}
     delta_files = {source_table: path for source_table, path in candidate_paths.items() if path.exists()}
     return delta_files
 
@@ -121,9 +118,15 @@ def _build_select_list(connection: duckdb.DuckDBPyConnection, source_table: Sour
     extra_columns = [column for column in file_columns if column.lower() not in raw_lower_names]
     if extra_columns:
         LOGGER.warning("ignoring columns not in raw.%s: %s", source_table, ", ".join(extra_columns))
-    select_items = [
-        f'"{file_columns_by_lower_name[column.lower()]}"' if column.lower() in file_columns_by_lower_name else "NULL"
-        for column in raw_columns
-    ]
+    select_items = [_quote_file_column(file_columns_by_lower_name, column) for column in raw_columns]
     select_list = ", ".join(select_items)
     return select_list
+
+
+def _quote_file_column(file_columns_by_lower_name: dict[str, str], raw_column: str) -> str:
+    """Return the quoted file column matching a raw column by name, or NULL when the file lacks it."""
+    file_column = file_columns_by_lower_name.get(raw_column.lower())
+    if file_column is None:
+        return "NULL"
+    quoted_column = f'"{file_column}"'
+    return quoted_column
