@@ -164,6 +164,7 @@ def _collect_incremental_counts(connection: duckdb.DuckDBPyConnection, batch_id:
     scd2_cursor = connection.execute("SELECT * FROM stg.scd2_counts")
     scd2_names = [column[0] for column in scd2_cursor.description]
     scd2_counts = dict(zip(scd2_names, scd2_cursor.fetchone(), strict=True))
+    num_facts_rekeyed = connection.execute("SELECT facts_rekeyed FROM stg.rekey_counts").fetchone()[0]
     counts = {
         "bookings_staged": _count_rows(connection, "stg.bookings"),
         "bookings_inserted": outcome_counts.get("inserted", 0),
@@ -172,6 +173,7 @@ def _collect_incremental_counts(connection: duckdb.DuckDBPyConnection, batch_id:
         "bookings_skipped_unchanged": outcome_counts.get("skipped_unchanged", 0),
         "bookings_deduplicated": num_deduplicated,
         **scd2_counts,
+        "facts_rekeyed": num_facts_rekeyed,
     }
     return counts
 
