@@ -10,8 +10,8 @@ Test Classes and Methods:
         - test_stg_bookings_row_count:                  3200 rows, one per booking_id
         - test_stg_bookings_status_counts:              Status spellings map to 5 statuses
         - test_stg_bookings_checkout_repaired:          122 check-outs repaired from nights
-        - test_stg_bookings_revenue_imputed_never_for_cancelled: No imputed revenue on cancelled/no_show
-        - test_stg_bookings_revenue_as_given:           Source revenue kept when present
+        - test_stg_bookings_revenue_is_net:             Revenue = rate x nights x FX x (1 - discount) for every booking
+        - test_stg_bookings_revenue_never_invented_for_cancelled: No revenue invented for cancelled/no_show
         - test_stg_bookings_recognised_revenue:         Recognised revenue 0 for non-revenue statuses
         - test_stg_bookings_possible_duplicates_flagged: Known duplicate pairs flagged
     TestStagingBookingsDelta:
@@ -60,34 +60,35 @@ class TestStagingBookingsInitial:
         assert num_inconsistent == 0
         assert _fetch_dq_count(staged_initial, "initial", "checkout_before_checkin") == 122
 
-    def test_stg_bookings_revenue_imputed_never_for_cancelled(self, staged_initial):
+    def test_stg_bookings_revenue_is_net(self, staged_initial):
         # Act
-        num_bad_imputations = helpers.fetch_scalar(
-            staged_initial,
-            "SELECT COUNT(*) FROM stg.bookings WHERE is_revenue_imputed AND booking_status IN ('cancelled', 'no_show')",
-        )
-        num_imputed_not_gross = helpers.fetch_scalar(
+        num_not_net = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.bookings "
-            "WHERE is_revenue_imputed AND revenue_idr_amount <> gross_room_revenue_idr_amount",
+            "WHERE revenue_idr_amount IS NOT NULL AND revenue_idr_amount <> net_room_revenue_idr_amount",
+        )
+        num_discount_corrected = helpers.fetch_scalar(
+            staged_initial,
+            "SELECT COUNT(*) FROM stg.bookings "
+            "WHERE source_revenue_idr_amount IS NOT NULL AND revenue_idr_amount < source_revenue_idr_amount",
+        )
+
+        # Assert
+        assert num_not_net == 0
+        assert num_discount_corrected > 1400
+
+    def test_stg_bookings_revenue_never_invented_for_cancelled(self, staged_initial):
+        # Act
+        num_invented = helpers.fetch_scalar(
+            staged_initial,
+            "SELECT COUNT(*) FROM stg.bookings WHERE source_revenue_idr_amount IS NULL "
+            "AND booking_status IN ('cancelled', 'no_show') AND revenue_idr_amount IS NOT NULL",
         )
         num_imputed = helpers.fetch_scalar(staged_initial, "SELECT COUNT(*) FROM stg.bookings WHERE is_revenue_imputed")
 
         # Assert
-        assert num_bad_imputations == 0
-        assert num_imputed_not_gross == 0
-        assert num_imputed > 0
-
-    def test_stg_bookings_revenue_as_given(self, staged_initial):
-        # Act
-        num_changed = helpers.fetch_scalar(
-            staged_initial,
-            "SELECT COUNT(*) FROM stg.bookings "
-            "WHERE source_revenue_idr_amount IS NOT NULL AND revenue_idr_amount <> source_revenue_idr_amount",
-        )
-
-        # Assert
-        assert num_changed == 0
+        assert num_invented == 0
+        assert num_imputed == 109
 
     def test_stg_bookings_recognised_revenue(self, staged_initial):
         # Act

@@ -16,8 +16,9 @@ Test Classes and Methods:
     TestChecks:
         - test_check_detects_violation:         Each check fails on a planted violation
     TestReportViews:
-        - test_rpt_monthly_revenue_by_hotel_shape: 3 months x 6 hotels; total = room + F&B
-        - test_rpt_fnb_excludes_after_extract_by_default: After-extract POS rows left out
+        - test_rpt_monthly_revenue_by_hotel_shape: Jan-Apr x 6 hotels (stays run into April); total = room + F&B
+        - test_rpt_fnb_includes_after_extract_by_default: After-extract POS rows kept (hiring team)
+        - test_rpt_fnb_per_guest_uses_staying_guests: All F&B revenue / distinct staying customers
         - test_report_views_work_without_session_variables: Views readable from a fresh connection
     TestCli:
         - test_cli_initial_exit_zero:           `heyrcg initial --db <path>` returns 0
@@ -163,10 +164,10 @@ class TestReportViews:
         ).fetchone()[0]
 
         # Assert
-        assert row == (18, 3, 6, 0)
+        assert row == (24, 4, 6, 0)
         assert column_type.startswith("DECIMAL")
 
-    def test_rpt_fnb_excludes_after_extract_by_default(self, initial_warehouse):
+    def test_rpt_fnb_includes_after_extract_by_default(self, initial_warehouse):
         # Act
         view_march_fnb = helpers.fetch_scalar(
             initial_warehouse,
@@ -177,11 +178,38 @@ class TestReportViews:
             initial_warehouse,
             "SELECT sum(total_amount_idr) FROM mart.fact_pos_transactions AS FPT "
             "INNER JOIN mart.dim_date AS DDT ON DDT.date_key = FPT.transaction_date_key "
-            "WHERE DDT.month_start_date = DATE '2024-03-01' AND NOT FPT.is_after_extract",
+            "WHERE DDT.month_start_date = DATE '2024-03-01'",
         )
 
         # Assert
         assert view_march_fnb == expected_march_fnb
+
+    def test_rpt_fnb_per_guest_uses_staying_guests(self, initial_warehouse):
+        # Act
+        view_row = initial_warehouse.execute(
+            "SELECT num_guests, fnb_revenue_per_guest_idr_amount FROM mart.rpt_fnb_revenue_per_guest "
+            "WHERE month_start_date = DATE '2024-03-01' AND hotel_name = 'Alaya Ubud'"
+        ).fetchone()
+        expected_row = initial_warehouse.execute(
+            "WITH staying AS ("
+            "  SELECT COUNT(DISTINCT DCU.customer_id) AS num_guests FROM mart.fact_bookings AS FBK"
+            "  INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FBK.customer_sk"
+            "  INNER JOIN mart.dim_hotel AS DHO ON DHO.hotel_sk = FBK.hotel_sk"
+            "  INNER JOIN mart.dim_date AS DCI ON DCI.date_key = FBK.check_in_date_key"
+            "  INNER JOIN mart.dim_date AS DCO ON DCO.date_key = FBK.check_out_date_key"
+            "  WHERE DHO.hotel_name = 'Alaya Ubud'"
+            "    AND FBK.booking_status IN ('confirmed', 'checked_in', 'checked_out')"
+            "    AND DCI.calendar_date < DATE '2024-04-01' AND DCO.calendar_date > DATE '2024-03-01'"
+            "), fnb AS ("
+            "  SELECT SUM(FPT.total_amount_idr) AS fnb FROM mart.fact_pos_transactions AS FPT"
+            "  INNER JOIN mart.dim_hotel AS DHO ON DHO.hotel_sk = FPT.hotel_sk"
+            "  INNER JOIN mart.dim_date AS DDT ON DDT.date_key = FPT.transaction_date_key"
+            "  WHERE DHO.hotel_name = 'Alaya Ubud' AND DDT.month_start_date = DATE '2024-03-01'"
+            ") SELECT staying.num_guests, ROUND(fnb.fnb / staying.num_guests, 2) FROM staying, fnb"
+        ).fetchone()
+
+        # Assert
+        assert view_row == expected_row
 
     def test_report_views_work_without_session_variables(self, initial_warehouse_path, tmp_path):
         # Arrange

@@ -1,7 +1,7 @@
 # HeyRCG take-home — pipeline design
 
 - Date: 2026-11-28
-- Status: approved by owner 2026-11-28
+- Status: approved by owner 2026-11-28; §11 updated with the hiring team's answers (2026-11-28)
 - Brief: `Take-Home Assignment - Data Engineer.pdf` (project root)
 - Gap report: produced by `/assess` in the design session (summary in §11)
 
@@ -473,14 +473,18 @@ as a value.
 | R3.7 untrusted delta | same staging SQL | delta staging test |
 | R4.1–R4.3 | README | — |
 
-## 11. Open items
+## 11. Business rules — answered by the hiring team (2026-11-28)
 
-Waiting on the hiring team (questions sent 2026-11-28); defaults in `config.py`:
-1. Revenue before or after discount → default as given by source.
-2. Month basis and revenue statuses → default check-in month; confirmed,
-   checked_in, checked_out.
-3. "Guest" in F&B per guest → default distinct customers with known-customer POS revenue.
-4. POS rows after the 28 Mar extract → default kept in fact, excluded from reports.
+1. Revenue after discount; the raw file's undiscounted totals are a source bug → `revenue_basis = net`:
+   revenue = rate × nights × FX × (1 − discount) for every booking (recomputed, so new delta rows that already apply
+   the discount are not discounted twice). Supersedes the earlier "as given" default (ADR 0002).
+2. Revenue split across each night of the stay; cancelled and no-show count as zero → `revenue_month_basis = stay_night`.
+3. F&B per guest = all F&B revenue (with or without customer id) ÷ distinct customers with a stay at that hotel in the
+   month → `fnb_guest_basis = staying_guest`.
+4. POS rows dated on/after the extract are kept and noted → `include_after_extract_pos = True`.
+
+R3.6 under these rules (March, net, per night): Alaya Ubud +7,264,738.00; Bisma Eight −18,164,105.60;
+The Mulia Nusa Dua +35,360,000.00; others 0 — matched to the cent by an independent calculation from the CSVs.
 
 ## 12. Left to the builder
 - Exact SQL shape (CTEs per the FitHub SQL standard; MySQL not involved).

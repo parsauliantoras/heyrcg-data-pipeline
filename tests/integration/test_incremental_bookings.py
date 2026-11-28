@@ -23,6 +23,7 @@ Test Classes and Methods:
 
 import csv
 import shutil
+from decimal import Decimal
 
 import duckdb
 import pytest
@@ -115,10 +116,11 @@ class TestIncrementalBookings:
         )
 
         # Assert
+        # Expected values computed independently from the CSVs (net revenue, split per night stayed).
         assert changes == {
-            "Alaya Ubud": 7264738,
-            "Bisma Eight": -18948480,
-            "The Mulia Nusa Dua": 35360000,
+            "Alaya Ubud": Decimal("7264738.00"),
+            "Bisma Eight": Decimal("-18164105.60"),
+            "The Mulia Nusa Dua": Decimal("35360000.00"),
             "Katamama Resort": 0,
             "Komaneka Bisma": 0,
             "The Layar Seminyak": 0,

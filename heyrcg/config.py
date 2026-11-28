@@ -1,4 +1,4 @@
-"""Business rules that are still open with the hiring team, as named settings. See docs/specs."""
+"""Business rules as named settings; defaults are the hiring team's answers of 2026-11-28 (README §9)."""
 
 from dataclasses import dataclass
 from enum import StrEnum
@@ -7,10 +7,11 @@ from heyrcg import constants
 
 
 class RevenueBasis(StrEnum):
-    """Formula used to fill a missing booking revenue."""
+    """Which booking revenue the mart reports: recomputed net, recomputed gross, or the source value."""
 
-    GROSS = "gross"
     NET = "net"
+    GROSS = "gross"
+    AS_GIVEN = "as_given"
 
 
 class MonthBasis(StrEnum):
@@ -31,17 +32,17 @@ class GuestBasis(StrEnum):
 class PipelineConfig:
     """Settings passed to every SQL file as DuckDB variables."""
 
-    revenue_fill_basis: RevenueBasis = RevenueBasis.GROSS
+    revenue_basis: RevenueBasis = RevenueBasis.NET
     revenue_statuses: tuple[str, ...] = ("confirmed", "checked_in", "checked_out")
-    revenue_month_basis: MonthBasis = MonthBasis.CHECK_IN
-    fnb_guest_basis: GuestBasis = GuestBasis.POS_CUSTOMER
-    include_after_extract_pos: bool = False
+    revenue_month_basis: MonthBasis = MonthBasis.STAY_NIGHT
+    fnb_guest_basis: GuestBasis = GuestBasis.STAYING_GUEST
+    include_after_extract_pos: bool = True
     extract_lookback_days: int = 1
 
     def to_sql_variables(self) -> dict[str, object]:
         """Return the settings and fixed load values as SQL variable values."""
         sql_variables = {
-            "revenue_fill_basis": str(self.revenue_fill_basis),
+            "revenue_basis": str(self.revenue_basis),
             "revenue_statuses": list(self.revenue_statuses),
             "revenue_month_basis": str(self.revenue_month_basis),
             "fnb_guest_basis": str(self.fnb_guest_basis),

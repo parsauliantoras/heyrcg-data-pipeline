@@ -14,7 +14,7 @@ Needs only [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.12+ and Duck
 ```bash
 uv run heyrcg initial                          # reset warehouse, load the initial files (data/initial/)
 uv run heyrcg incremental --batch 2024-04-01   # apply data/delta/delta_*_2024-04-01.csv
-uv run pytest                                  # 122 tests, about 17 s
+uv run pytest                                  # 123 tests, about 17 s
 ```
 
 Other commands: `uv run heyrcg check` (blocking data checks), `uv run heyrcg rebuild [--from <batch>]`
@@ -46,8 +46,8 @@ sql/00_meta  10_raw  20_staging  30_mart  40_incremental  50_reports  90_checks 
 - **stg**: one batch at a time. The delta files go through **the same staging SQL** as the initial load (the brief
   says deltas are untrusted).
 - **mart**: Kimball star. Facts use surrogate keys; `-1` is the unknown member in every dimension.
-- **Open business rules** (still waiting on the hiring team) are settings in `heyrcg/config.py`
-  (see §9). Changing one value and running `rebuild` changes the numbers.
+- **Business rules** confirmed by the hiring team (revenue after discount, split per night, F&B per staying guest,
+  POS rows after the extract kept) are settings in `heyrcg/config.py` (§9).
 
 ## 3. Part 1 — staging decisions
 
@@ -64,7 +64,8 @@ Naming: snake_case, suffixes `_id`, `_date`, `_at`, `_amount`, `_percentage`, `n
 | bookings | 18 status spellings (after lower/trim) | 3,200 | `seeds/status_map.csv` → confirmed 1,536 · checked_in 655 · checked_out 391 · cancelled 505 · no_show 113. "completed" → checked_out (assumption) |
 | bookings | `is_loyalty_member` = 1/true/yes, 0/false/no, blank | 458 blank | TRUE / FALSE / NULL. Kept on the booking: it disagrees across one customer's bookings for 534 of 783 customers, so it is not a customer attribute |
 | bookings | check-out 1–3 days **before** check-in | 122 | `nights` and revenue agree with each other, the dates do not. Trusting check-in fits all 122 (on/after `created_at`, inside Q1); the other reading breaks 4 and moves 10 out of Q1. → `check_out_date = check_in_date + nights`, original kept in `source_check_out_date` (`repaired`) |
-| bookings | `TotalRevenue_IDR` blank | 140 | 109 filled with gross room revenue = rate × nights × FX (`repaired`, `is_revenue_imputed`). The other 31 are cancelled / no-show and stay NULL: we never invent revenue for them |
+| bookings | revenue ignores `discount_pct` in the raw file (a source bug, confirmed by the hiring team) | 2,563 lowered | revenue = rate × nights × FX × (1 − discount) for **every** booking. Recomputing (not discounting the source total) avoids a double discount on new delta rows, which already apply it. Other differences from the source total are ≤ 553 IDR (source rounding) |
+| bookings | `TotalRevenue_IDR` blank | 140 | 109 computed the same way (`repaired`, `is_revenue_imputed`). The other 31 are cancelled / no-show and stay NULL: we never invent revenue for them |
 | bookings | FX | — | `seeds/fx_rate.csv`, measured from the data: USD 15,800 · SGD 11,700 · AUD 10,200 (initial) / 10,400 (delta). A seed, because the delta mixes discounted and undiscounted rows, so an FX rate implied from the batch is wrong |
 | bookings | same customer, hotel and dates, different id | 4 | kept, `flagged` (BKG-00879/03055, BKG-01747/03126) |
 | bookings | dedup key `booking_id` | 0 (initial) / 3 (delta) | latest `updated_at`, then last row in the file |
@@ -77,7 +78,7 @@ Naming: snake_case, suffixes `_id`, `_date`, `_at`, `_amount`, `_percentage`, `n
 | POS | `unit_price` blank | 451 | total ÷ quantity (`repaired`) |
 | POS | `hotel_name` blank | 575 | from outlet → hotel map built from the data (14 outlets, each maps to one hotel) |
 | POS | item spellings | 23 (lower/trim) | → 15 products (`seeds/product_map.csv`), category from product |
-| POS | dated on/after the 28 Mar extract | 579 (127.1M IDR) | kept, `is_after_extract`; left out of reports by default (§9) |
+| POS | dated on/after the 28 Mar extract | 579 (127.1M IDR) | kept and counted in the reports (hiring team, §9); flagged `is_after_extract` so they can be filtered |
 
 ## 4. Part 2 — the mart
 
@@ -96,8 +97,8 @@ Naming: snake_case, suffixes `_id`, `_date`, `_at`, `_amount`, `_percentage`, `n
   carry future stays, so a valid date never falls back to `-1`), **`dim_product`** (15, small bonus).
 - **`fact_bookings`**: one row per `booking_id`. `customer_sk` = **the version valid at booking `created_at`**.
   Revenue columns: `source_revenue_idr_amount` (as given), `gross_…` (rate × nights × FX), `net_…` (gross × (1 − discount)),
-  `revenue_idr_amount` (default: as given, NULL filled with gross), `recognised_revenue_idr_amount`
-  (= revenue for revenue statuses, else 0). Physically ordered by created date (see §10).
+  `revenue_idr_amount` (= net, after discount; `config.revenue_basis`), `recognised_revenue_idr_amount`
+  (= revenue for confirmed / checked-in / checked-out, else 0). Physically ordered by created date (see §10).
 - **`fact_pos_transactions`**: one row per POS line; `customer_sk` = version valid on the transaction date, `-1` when no customer.
 - **Audit**: `created_at`, `updated_at` (pipeline time) and `batch_id` on every table. Rows are updated only when their
   content hash changes, so a rerun leaves audit columns alone (tested).
@@ -108,7 +109,9 @@ Naming: snake_case, suffixes `_id`, `_date`, `_at`, `_amount`, `_percentage`, `n
 for statuses that do not earn revenue. Every imputed value has an `is_*_imputed` flag. Boolean NULL means unknown.
 
 **The two questions:** `mart.rpt_monthly_revenue_by_hotel` (room, F&B and total revenue per hotel and month) and
-`mart.rpt_fnb_revenue_per_guest`. March 2024 after the delta: room 11,899.1M IDR, F&B 767.3M IDR (all 6 hotels).
+`mart.rpt_fnb_revenue_per_guest`. Room revenue is split across the nights of the stay; F&B per guest = all F&B revenue
+(with or without a customer id) ÷ distinct customers with a stay at that hotel in the month. March 2024 after the delta:
+room 10,815.8M IDR, F&B 894.5M IDR (all 6 hotels).
 
 ## 5. Part 3 — incremental load
 
@@ -163,7 +166,8 @@ from the brief's wording "only process rows newer than the watermark" on purpose
 | New customers | CUST10001..06 | version 1 from 1900-01-01 |
 | New city value | "Perth" (new customer) | stored as given (city is free text) |
 | Facts after a tier change | POS-011464 (CUST00001), POS-011447 (CUST00024), both on 03-30 | re-keyed to the new version (2 rows) |
-| Revenue rules differ between raw and delta | discount ignored in raw, applied in new delta rows; AUD 10,200 vs 10,400 | revenue kept as given (§9), FX seed per batch date |
+| Revenue rules differ between raw and delta | discount ignored in raw, applied in new delta rows; AUD 10,200 vs 10,400 | revenue recomputed as net for every row (hiring team), FX seed per batch date |
+| Cancelled booking whose source revenue is 0 | BKG-00002, BKG-00011 | `revenue_idr_amount` keeps the booking's net value; `recognised_revenue_idr_amount` = 0, so it adds nothing to reports |
 
 ### Idempotency — run 1 vs run 2 of the same batch
 
@@ -184,19 +188,22 @@ result. Each of these tests was seen to fail on purpose: with the MERGE guard re
 
 ### How did March 2024 revenue by hotel change after the increment? (R3.6)
 
-Room revenue, March by check-in date, revenue statuses only (`meta.report_snapshot`, `after_initial` vs `after_2024-04-01`):
+Room revenue in IDR, net of discount, split across the nights of each stay, March nights only; cancelled and no-show
+count as zero (`meta.report_snapshot`, `after_initial` vs `after_2024-04-01`). The test pins these values, which were
+also computed independently from the CSVs in plain Python:
 
 | Hotel | Before | After | Change | Why |
 |---|---|---|---|---|
-| Alaya Ubud | 1,910,826,147 | 1,918,090,885 | **+7,264,738** | BKG-00010 extended from 4 to 6 nights |
-| Bisma Eight | 1,979,115,598 | 1,960,167,118 | **−18,948,480** | BKG-00002 cancelled (−26,148,480); late booking BKG-10049 (+7,200,000) |
-| The Mulia Nusa Dua | 2,029,483,376 | 2,064,843,376 | **+35,360,000** | late bookings BKG-10048 (+15,600,000) and BKG-10050 (+19,760,000) |
-| Katamama Resort, Komaneka Bisma, The Layar Seminyak | — | — | 0 | no March change (BKG-00003 only changed status) |
-| **Total** | 11,875,432,121 | 11,899,108,379 | **+23,676,258** | |
+| Alaya Ubud | 1,787,620,273.82 | 1,794,885,011.82 | **+7,264,738.00** | BKG-00010 extended from 4 to 6 nights (03-18..03-23) |
+| Bisma Eight | 1,796,387,663.35 | 1,778,223,557.75 | **−18,164,105.60** | BKG-00002 cancelled (−25,364,025.60, its 6 March nights after its 3% discount); late booking BKG-10049 (+7,199,920.00) |
+| The Mulia Nusa Dua | 1,881,818,530.06 | 1,917,178,530.06 | **+35,360,000.00** | late bookings BKG-10048 (+15,600,000, 03-22..03-24) and BKG-10050 (+19,760,000, 03-27..03-30) |
+| Katamama Resort, Komaneka Bisma, The Layar Seminyak | — | — | 0 | no March change (BKG-00003 and BKG-00006 only changed status) |
+| **Total** | 10,791,369,189.24 | 10,815,829,821.64 | **+24,460,632.40** | |
 
-The other delta changes fall outside March: BKG-00011 and BKG-00013 are January stays, and 47 of the 50 new bookings
-check in during April or later. If cancelled bookings were counted at their stored revenue, the March total would be
-14,439M instead of 11,899M, but the change per hotel would be the same (the delta sets the cancelled revenue to 0).
+Why: one cancellation, one extended stay, and three March stays that were missing from the 28 Mar extract. The other
+delta changes fall outside March: BKG-00011 and BKG-00013 are January stays, and 47 of the 50 new bookings check in
+during April or later. Under our earlier defaults (revenue as given, month by check-in) Bisma Eight showed −18,948,480;
+the difference is the 3% discount on BKG-00002 and 80 IDR on BKG-10049, now that revenue is computed after discount.
 
 ## 6. Where data-quality tests live
 
@@ -238,18 +245,18 @@ replay (fine for DuckDB at this size; in a warehouse, replay only the affected d
 | R3.7 untrusted delta | same staging SQL | `TestStagingBookingsDelta` | done |
 | R4.1–R4.3 | §10 | — | done |
 
-## 9. Assumptions waiting on the hiring team
+## 9. Business rules confirmed by the hiring team
 
-Questions were sent on 2026-11-28. Each default is one setting in `heyrcg/config.py`; the March figures below come
-from running the pipeline with the other value.
+Questions were sent on 2026-11-28 and answered the same day. Each answer is the default of one setting in
+`heyrcg/config.py`; changing a setting and running `heyrcg rebuild` recomputes everything. Effect on March 2024,
+compared with the defaults we used before the answers:
 
-| Question | Default we chose, and why | March 2024 under the other answer |
-|---|---|---|
-| Revenue before or after discount? | **As given by the source.** Raw ignores the discount, new delta rows apply it; rewriting their numbers would hide that. Missing revenue is filled with gross (the raw method). | Filling missing revenue with net instead: room revenue 11,837.3M (−61.8M) |
-| Which statuses count as revenue? | confirmed, checked_in, checked_out. A cancelled or no-show booking earns no room revenue; the delta itself sets cancelled revenue to 0. | Counting cancelled and no-show at stored revenue: 14,439.5M (+2,540.4M) |
-| Which date puts revenue in a month? | Check-in date (simple, matches how the delta changes are explained). | Spread per night stayed: 12,323.3M (+424.2M) |
-| What is a "guest" for F&B per guest? | Customers who bought F&B that month at that hotel (lines with a known customer). Unattributed revenue is shown in its own column. | Guests with a stay that month: e.g. Alaya Ubud 1,023,779 per guest (145 guests) instead of 306,283 (371 F&B customers) |
-| POS rows dated on/after the 28 Mar extract? | Kept in the fact, left out of reports (579 rows, 127.1M). | Included: March F&B 894.5M instead of 767.3M |
+| Question | Answer | Setting | Effect on March 2024 |
+|---|---|---|---|
+| Revenue before or after discount? | After discount; the raw file is a source bug | `revenue_basis = net` | room revenue 10,815.8M instead of 12,323.3M as given (−1,507.5M, −12.2%), same month basis |
+| Which date puts revenue in a month, and which statuses count? | Each night of the stay; cancelled and no-show count as zero | `revenue_month_basis = stay_night`, `revenue_statuses` unchanged | revenue moves between months: stays that run past 31 Mar now put part of their value in April (821.8M in April after the delta) |
+| What is a "guest" for F&B per guest? | Distinct customers with a stay at that hotel in the month; all F&B revenue, with or without a customer id | `fnb_guest_basis = staying_guest` | e.g. Alaya Ubud 1,176,717 per guest (145 staying guests) instead of 306,283 (371 F&B customers, known-customer revenue only) |
+| POS rows dated on/after the 28 Mar extract? | Keep them and note them | `include_after_extract_pos = True` | 579 rows, 127.1M IDR, now counted: March F&B 894.5M instead of 767.3M |
 
 ## 10. Part 4 answers
 
@@ -281,16 +288,16 @@ Sources: [Snowflake micro-partitions & clustering](https://docs.snowflake.com/en
 
 ### 10.2 Note to a General Manager (Bisma Eight)
 
-> Hi, a quick note about your March room revenue. In the booking data we receive, cancelled bookings still carry their
-> original price. If we counted them, Bisma Eight's March room revenue would show about 2.27 billion rupiah. Those guests
-> never stayed, so our report leaves them out and shows 1.96 billion. This is the number we believe reflects what the hotel
-> really earned.
+> Hi, a quick note about your March room revenue. We found that the booking system's revenue figures did not subtract
+> guest discounts, even when a discount was given. Head office confirmed the discounted price is the right number, so we
+> now calculate revenue from the nightly rate after discount. For Bisma Eight, March room revenue is now about 1.78 billion
+> rupiah instead of 2.01 billion, roughly 236 million lower. Nothing changed at the hotel; the old number was too high.
 >
-> The figure also moved slightly after the latest update: one guest cancelled a 26.1 million booking after our first
-> snapshot, and one stay worth 7.2 million reached us late. Together that is 18.9 million less.
+> We also count each night of a stay in the month it happens, so a stay that runs into April is now split between the two
+> months. And the latest update moved March down by about 18 million more: one guest cancelled a 25.4 million stay, and one
+> 7.2 million stay reached us late.
 >
-> We have asked head office to confirm how cancellations should be counted. If they decide differently, we will update the
-> report and tell you before month-end. Please let us know if this does not match your front-desk records.
+> Please tell us if these figures do not match your front-desk records.
 
 ### 10.3 An AI assistant over the mart
 
@@ -315,7 +322,7 @@ Claude Code (Anthropic) was used throughout, under my direction:
   **SCD2 split in place** for late files (after asking for its cost at scale to be measured, §10.1), Unknown tier opens a
   version, and the watermark comparing every row. Each design section was reviewed by a separate reviewer agent before I
   approved it.
-- **Code:** written test-first (122 tests). Tests that guard important behaviour were also shown to fail on purpose.
+- **Code:** written test-first (123 tests). Tests that guard important behaviour were also shown to fail on purpose.
   I reviewed the code and can walk through each step.
 - **Checks on the AI's work:** expected numbers in the tests were cross-checked against the raw files. Two mistakes made
   during the work were caught by tests — dq rows that changed on a rerun, and a reconciliation that was wrong after the merge —

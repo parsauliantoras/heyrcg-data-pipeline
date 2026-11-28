@@ -121,16 +121,19 @@ bookings_with_revenue AS (
 ),
 
 bookings_with_filled_revenue AS (
+  -- revenue_basis (hiring team, 2026-11-28): 'net' = rate x nights x FX x (1 - discount) for every booking; the raw
+  -- file's undiscounted totals are a source bug. 'gross' = rate x nights x FX. 'as_given' = source value, missing
+  -- filled with gross. Revenue is never invented for a cancelled or no-show booking without a source value.
   SELECT
     BWR.*,
-    COALESCE(
-      BWR.source_revenue_idr_amount,
-      CASE
-        WHEN BWR.booking_status IN ('cancelled', 'no_show') THEN NULL
-        WHEN GETVARIABLE('revenue_fill_basis') = 'net' THEN BWR.net_room_revenue_idr_amount
-        ELSE BWR.gross_room_revenue_idr_amount
-      END
-    ) AS revenue_idr_amount
+    CASE
+      WHEN BWR.source_revenue_idr_amount IS NULL AND BWR.booking_status IN ('cancelled', 'no_show') THEN NULL
+      WHEN GETVARIABLE('revenue_basis') = 'net'
+        THEN COALESCE(BWR.net_room_revenue_idr_amount, BWR.source_revenue_idr_amount)
+      WHEN GETVARIABLE('revenue_basis') = 'gross'
+        THEN COALESCE(BWR.gross_room_revenue_idr_amount, BWR.source_revenue_idr_amount)
+      ELSE COALESCE(BWR.source_revenue_idr_amount, BWR.gross_room_revenue_idr_amount)
+    END AS revenue_idr_amount
   FROM
     bookings_with_revenue AS BWR
 )
@@ -230,7 +233,7 @@ SELECT
   STB.booking_id,
   'revenue_imputed',
   'repaired',
-  'TotalRevenue_IDR missing; filled with ' || GETVARIABLE('revenue_fill_basis') || ' room revenue'
+  'TotalRevenue_IDR missing; computed as ' || GETVARIABLE('revenue_basis') || ' room revenue'
 FROM
   stg.bookings AS STB
 WHERE
