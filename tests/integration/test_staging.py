@@ -145,3 +145,81 @@ class TestStagingBookingsDelta:
         # Assert
         assert delta_rates == [10400]
         assert initial_rates == [10200]
+
+
+class TestStagingCustomersInitial:
+    def test_stg_customers_dedup(self, staged_initial):
+        # Act
+        row = staged_initial.execute("SELECT COUNT(*), COUNT(DISTINCT customer_id) FROM stg.customers").fetchone()
+
+        # Assert
+        assert row == (800, 800)
+        assert _fetch_dq_count(staged_initial, "initial", "customer_deduplicated") == 50
+
+    def test_stg_customers_unknown_tier(self, staged_initial):
+        # Act
+        tier_counts = dict(
+            staged_initial.execute("SELECT loyalty_tier, COUNT(*) FROM stg.customers GROUP BY loyalty_tier").fetchall()
+        )
+
+        # Assert
+        assert set(tier_counts) <= {"Bronze", "Silver", "Gold", "Platinum", "Unknown"}
+        assert tier_counts["Unknown"] > 0
+
+    def test_stg_customers_email_lowered(self, staged_initial):
+        # Act
+        num_untidy = _fetch_scalar(
+            staged_initial,
+            "SELECT COUNT(*) FROM stg.customers WHERE email <> lower(trim(email))",
+        )
+
+        # Assert
+        assert num_untidy == 0
+
+    def test_initial_customer_events_one_per_customer(self, staged_initial):
+        # Act
+        row = staged_initial.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT customer_id), list(DISTINCT event_at) FROM stg.customer_events"
+        ).fetchone()
+
+        # Assert
+        assert row[0] == 800
+        assert row[1] == 800
+        assert [str(event_at) for event_at in row[2]] == ["2024-03-28 00:00:00"]
+
+
+class TestStagingCustomersDelta:
+    def test_customer_events_delta(self, staged_delta):
+        # Act
+        num_events = _fetch_scalar(staged_delta, "SELECT COUNT(*) FROM stg.customer_events")
+        num_customers = _fetch_scalar(staged_delta, "SELECT COUNT(*) FROM stg.customers")
+        cust_0010_events = staged_delta.execute(
+            "SELECT CAST(event_at AS VARCHAR), loyalty_tier FROM stg.customer_events "
+            "WHERE customer_id = 'CUST00010' ORDER BY event_at"
+        ).fetchall()
+
+        # Assert
+        assert num_events == 17
+        assert num_customers == 15
+        assert cust_0010_events == [("2024-03-28 08:00:00", "Gold"), ("2024-03-31 11:30:00", "Platinum")]
+
+    def test_customer_events_tier_cleaned(self, staged_delta):
+        # Act
+        tiers = dict(
+            staged_delta.execute(
+                "SELECT customer_id, loyalty_tier FROM stg.customer_events "
+                "WHERE customer_id IN ('CUST00012', 'CUST00020')"
+            ).fetchall()
+        )
+
+        # Assert
+        assert tiers == {"CUST00012": "Gold", "CUST00020": "Silver"}
+
+    def test_stg_customers_scd1_survivor_latest(self, staged_delta):
+        # Act
+        row = staged_delta.execute(
+            "SELECT loyalty_tier, CAST(source_updated_at AS VARCHAR) FROM stg.customers WHERE customer_id = 'CUST00006'"
+        ).fetchone()
+
+        # Assert
+        assert row == ("Platinum", "2024-03-31 18:10:00")

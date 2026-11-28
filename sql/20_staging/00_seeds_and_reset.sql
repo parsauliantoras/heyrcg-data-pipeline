@@ -34,3 +34,10 @@ CREATE OR REPLACE MACRO stg.make_hotel_name(raw_hotel_name) AS
 
 CREATE OR REPLACE MACRO stg.make_hotel_id(canonical_hotel_name) AS
   trim(regexp_replace(lower(canonical_hotel_name), '[^a-z0-9]+', '_', 'g'), '_');
+
+CREATE OR REPLACE TABLE stg.seed_tier_map AS
+SELECT
+  lower(trim(STM.source_value)) AS source_value,
+  STM.loyalty_tier
+FROM
+  read_csv(getvariable('seeds_dir') || '/tier_map.csv', all_varchar = true) AS STM;
