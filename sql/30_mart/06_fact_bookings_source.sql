@@ -29,14 +29,12 @@ SELECT
   STB.num_nights,
   STB.rate_per_night_amount,
   STB.discount_percentage,
-  STB.fx_rate,
   STB.source_revenue_idr_amount,
-  STB.gross_room_revenue_idr_amount,
-  STB.net_room_revenue_idr_amount,
   STB.revenue_idr_amount,
   STB.recognised_revenue_idr_amount,
 
   -- Flags
+  STB.is_discount_in_source_total,
   STB.is_revenue_imputed,
   STB.is_checkout_repaired,
 
@@ -45,8 +43,9 @@ SELECT
   MD5(CAST(ROW(
     STB.customer_id, STB.hotel_id, STB.check_in_date, STB.check_out_date, STB.booking_created_at,
     STB.room_type, STB.channel, STB.booking_source, STB.booking_status, STB.currency_code,
-    STB.is_loyalty_member, STB.num_nights, STB.rate_per_night_amount, STB.discount_percentage, STB.fx_rate,
-    STB.source_revenue_idr_amount, STB.revenue_idr_amount, STB.recognised_revenue_idr_amount
+    STB.is_loyalty_member, STB.num_nights, STB.rate_per_night_amount, STB.discount_percentage,
+    STB.source_revenue_idr_amount, STB.is_discount_in_source_total, STB.revenue_idr_amount,
+    STB.recognised_revenue_idr_amount
   ) AS VARCHAR)) AS row_hash,
 
   -- Lineage

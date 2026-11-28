@@ -6,14 +6,6 @@ SELECT
 FROM
   READ_CSV(GETVARIABLE('seeds_dir') || '/status_map.csv', all_varchar = true) AS SSM;
 
-CREATE OR REPLACE TABLE stg.seed_fx_rate AS
-SELECT
-  SFX.currency_code,
-  CAST(SFX.effective_from AS DATE) AS effective_from,
-  CAST(SFX.fx_rate AS DECIMAL(18, 4)) AS fx_rate
-FROM
-  READ_CSV(GETVARIABLE('seeds_dir') || '/fx_rate.csv', all_varchar = true) AS SFX;
-
 CREATE OR REPLACE TABLE stg.seed_hotel_map AS
 SELECT
   LOWER(TRIM(SHM.source_value)) AS source_value,

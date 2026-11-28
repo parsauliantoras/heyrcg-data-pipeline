@@ -26,6 +26,9 @@ Test Classes and Methods:
         - test_dim_customer_text_never_null:           text attributes are 'Unknown', never NULL
         - test_unmapped_payment_method_flagged:        an unknown payment spelling writes a dq_issue
         - test_new_entity_file_in_applied_batch_refused: adding a file to an applied batch is a conflict
+    TestDiscountBasis:
+        - test_resent_raw_booking_keeps_discount:      an unchanged resend of a raw booking stays discounted
+        - test_resent_booking_with_new_discount_trusted: a resend with a new discount is the source's net value
     TestFailureSafety:
         - test_failed_initial_keeps_previous_warehouse: a failed re-run of initial changes nothing
         - test_rebuild_failure_writes_failed_run_log:  rebuild logs a failed run
@@ -33,6 +36,7 @@ Test Classes and Methods:
 
 import csv
 import shutil
+from decimal import Decimal
 
 import duckdb
 import pytest
@@ -328,6 +332,46 @@ class TestVerifierFindings:
             pipeline.run_incremental(initial_warehouse, config.PipelineConfig(), "2024-04-02", tmp_path)
 
 
+class TestDiscountBasis:
+    def test_resent_raw_booking_keeps_discount(self, initial_warehouse, tmp_path):
+        # Arrange
+        raw_row = _read_raw_booking("BKG-00002")
+        revenue_before = helpers.fetch_scalar(
+            initial_warehouse, "SELECT revenue_idr_amount FROM mart.fact_bookings WHERE booking_id = 'BKG-00002'"
+        )
+
+        # Act
+        _apply(initial_warehouse, tmp_path, "2024-04-02", [{**raw_row, "updated_at": "2024-04-02 10:00:00"}])
+
+        # Assert
+        row = initial_warehouse.execute(
+            "SELECT revenue_idr_amount, is_discount_in_source_total FROM mart.fact_bookings "
+            "WHERE booking_id = 'BKG-00002'"
+        ).fetchone()
+        assert revenue_before == Decimal("25364025.60")
+        assert row == (Decimal("25364025.60"), False)
+
+    def test_resent_booking_with_new_discount_trusted(self, initial_warehouse, tmp_path):
+        # Arrange
+        raw_row = _read_raw_booking("BKG-00002")
+        resent_row = {
+            **raw_row,
+            "discount_pct": "0.1",
+            "TotalRevenue_IDR": "23533632.0",
+            "updated_at": "2024-04-02 10:00:00",
+        }
+
+        # Act
+        _apply(initial_warehouse, tmp_path, "2024-04-02", [resent_row])
+
+        # Assert
+        row = initial_warehouse.execute(
+            "SELECT revenue_idr_amount, is_discount_in_source_total FROM mart.fact_bookings "
+            "WHERE booking_id = 'BKG-00002'"
+        ).fetchone()
+        assert row == (Decimal("23533632.00"), True)
+
+
 class TestFailureSafety:
     def test_failed_initial_keeps_previous_warehouse(self, initial_warehouse, monkeypatch):
         # Arrange
@@ -386,3 +430,10 @@ def _apply(connection, directory, batch_id, booking_rows=(), customer_rows=()):
 def _booking(**overrides):
     booking_row = {**BASE_BOOKING, **overrides}
     return booking_row
+
+
+def _read_raw_booking(booking_id):
+    with (constants.DATA_INITIAL_DIR / "raw_bookings.csv").open(newline="", encoding="utf-8") as raw_file:
+        matching_rows = [row for row in csv.DictReader(raw_file) if row["BookingID"] == booking_id]
+    raw_row = matching_rows[0]
+    return raw_row

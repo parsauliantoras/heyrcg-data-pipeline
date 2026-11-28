@@ -20,12 +20,10 @@ SELECT
   FBS.num_nights,
   FBS.rate_per_night_amount,
   FBS.discount_percentage,
-  FBS.fx_rate,
   FBS.source_revenue_idr_amount,
-  FBS.gross_room_revenue_idr_amount,
-  FBS.net_room_revenue_idr_amount,
   FBS.revenue_idr_amount,
   FBS.recognised_revenue_idr_amount,
+  FBS.is_discount_in_source_total,
   FBS.is_revenue_imputed,
   FBS.is_checkout_repaired,
   FBS.row_hash,
@@ -51,5 +49,22 @@ CREATE OR REPLACE TABLE stg.merge_actions AS
 SELECT
   'INSERT' AS merge_action,
   STB.booking_id
+FROM
+  stg.bookings AS STB;
+
+-- Discount basis of every initial booking, for the per-row rule on later batches.
+INSERT OR REPLACE INTO meta.booking_revenue_basis (
+  booking_id,
+  source_revenue_idr_amount,
+  discount_percentage,
+  is_discount_in_source_total,
+  batch_id
+)
+SELECT
+  STB.booking_id,
+  STB.source_revenue_idr_amount,
+  STB.discount_percentage,
+  STB.is_discount_in_source_total,
+  STB.batch_id
 FROM
   stg.bookings AS STB;

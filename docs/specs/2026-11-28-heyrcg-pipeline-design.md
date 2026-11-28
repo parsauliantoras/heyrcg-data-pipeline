@@ -475,15 +475,17 @@ as a value.
 
 ## 11. Business rules — answered by the hiring team (2026-11-28)
 
-1. Revenue after discount; the raw file's undiscounted totals are a source bug → `revenue_basis = net`:
-   revenue = rate × nights × FX × (1 − discount) for every booking (recomputed, so new delta rows that already apply
-   the discount are not discounted twice). Supersedes the earlier "as given" default (ADR 0002).
+1. Revenue after discount; the raw file's undiscounted totals are a source bug → `revenue_basis = net`. Owner
+   decision: no inferred FX. Revenue = source total `TotalRevenue_IDR`, × (1 − discount) when the discount is not in it
+   yet, decided per row (`is_discount_in_source_total`: raw → no; delta → yes, unless resent with the same total and
+   discount, then the stored basis). Missing totals: IDR computed as rate × nights × (1 − discount); non-IDR left NULL
+   and flagged `revenue_missing_no_fx` (38). FX seed removed. Supersedes ADR 0002's earlier default.
 2. Revenue split across each night of the stay; cancelled and no-show count as zero → `revenue_month_basis = stay_night`.
 3. F&B per guest = all F&B revenue (with or without customer id) ÷ distinct customers with a stay at that hotel in the
    month → `fnb_guest_basis = staying_guest`.
 4. POS rows dated on/after the extract are kept and noted → `include_after_extract_pos = True`.
 
-R3.6 under these rules (March, net, per night): Alaya Ubud +7,264,738.00; Bisma Eight −18,164,105.60;
+R3.6 under these rules (March, net, per night): Alaya Ubud +7,264,738.00; Bisma Eight −18,164,025.60;
 The Mulia Nusa Dua +35,360,000.00; others 0 — matched to the cent by an independent calculation from the CSVs.
 
 ## 12. Left to the builder

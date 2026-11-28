@@ -62,3 +62,14 @@ CREATE TABLE IF NOT EXISTS meta.batch_reconciliation (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP(),
   PRIMARY KEY (batch_id, source_table)
 );
+
+-- Stored source total, discount and discount basis per booking, read by staging to decide whether a resent
+-- source total already includes its discount (the per-row rule in sql/20_staging/01_stg_bookings.sql).
+CREATE TABLE IF NOT EXISTS meta.booking_revenue_basis (
+  booking_id VARCHAR PRIMARY KEY,
+  source_revenue_idr_amount DECIMAL(18, 2),
+  discount_percentage DECIMAL(9, 4),
+  is_discount_in_source_total BOOLEAN,
+  batch_id VARCHAR NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
+);

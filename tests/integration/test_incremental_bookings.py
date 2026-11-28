@@ -116,10 +116,10 @@ class TestIncrementalBookings:
         )
 
         # Assert
-        # Expected values computed independently from the CSVs (net revenue, split per night stayed).
+        # Expected values computed independently from the CSVs: source totals after discount (no FX), split per night.
         assert changes == {
             "Alaya Ubud": Decimal("7264738.00"),
-            "Bisma Eight": Decimal("-18164105.60"),
+            "Bisma Eight": Decimal("-18164025.60"),
             "The Mulia Nusa Dua": Decimal("35360000.00"),
             "Katamama Resort": 0,
             "Komaneka Bisma": 0,

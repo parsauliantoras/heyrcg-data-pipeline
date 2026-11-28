@@ -20,7 +20,13 @@ SCHEMAS_SQL_FILE = META_SQL_DIR / "01_schemas.sql"
 
 ALL_SCHEMAS = ("mart", "stg", "raw", "meta")
 DERIVED_SCHEMAS = ("mart", "stg")
-DERIVED_META_TABLES = ("meta.watermark", "meta.dq_issue", "meta.report_snapshot", "meta.batch_reconciliation")
+DERIVED_META_TABLES = (
+    "meta.watermark",
+    "meta.dq_issue",
+    "meta.report_snapshot",
+    "meta.batch_reconciliation",
+    "meta.booking_revenue_basis",
+)
 
 INITIAL_BATCH_ID = "initial"
 INITIAL_WATERMARK_AT = "2024-03-28 00:00:00"
@@ -37,6 +43,7 @@ INCREMENTAL_SQL_FILES_BEFORE_MERGE = (
 )
 BOOKINGS_MERGE_SQL_FILE = "40_incremental/04_fact_bookings_merge.sql"
 INCREMENTAL_SQL_FILES_AFTER_MERGE = (
+    "40_incremental/04b_booking_revenue_basis.sql",
     "40_incremental/05_fact_pos_merge.sql",
     "40_incremental/06_fact_rekey.sql",
 )

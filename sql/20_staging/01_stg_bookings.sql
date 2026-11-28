@@ -33,18 +33,6 @@ WITH bookings_batch_raw AS (
     raw.bookings AS RBK
   WHERE
     RBK.batch_id = GETVARIABLE('batch_id')
-),
-
-fx_rate_for_batch AS (
-  SELECT
-    SFX.currency_code,
-    ARG_MAX(SFX.fx_rate, SFX.effective_from) AS fx_rate
-  FROM
-    stg.seed_fx_rate AS SFX
-  WHERE
-    SFX.effective_from <= CAST(GETVARIABLE('batch_extract_date') AS DATE)
-  GROUP BY
-    SFX.currency_code
 )
 
 SELECT
@@ -78,7 +66,6 @@ SELECT
   -- Pricing
   BBR.rate_per_night_amount,
   BBR.discount_percentage,
-  FXB.fx_rate,
   BBR.source_revenue_idr_amount,
 
   -- Flags
@@ -95,16 +82,12 @@ FROM
   bookings_batch_raw AS BBR
 LEFT JOIN
   stg.seed_status_map AS SSM
-  ON SSM.source_value = BBR.source_booking_status
-LEFT JOIN
-  fx_rate_for_batch AS FXB
-  ON FXB.currency_code = BBR.currency_code;
+  ON SSM.source_value = BBR.source_booking_status;
 
 CREATE OR REPLACE TABLE stg.bookings AS
 WITH bookings_latest_version AS (
   SELECT
-    BTY.*,
-    ROUND(BTY.rate_per_night_amount * BTY.num_nights * BTY.fx_rate, 2) AS gross_room_revenue_idr_amount
+    BTY.*
   FROM
     stg.bookings_typed AS BTY
   WHERE
@@ -112,30 +95,48 @@ WITH bookings_latest_version AS (
     AND NOT BTY.is_rejected
 ),
 
-bookings_with_revenue AS (
+bookings_with_discount_basis AS (
+  -- Does the source total already include the discount? (hiring team: the raw file's totals are a source bug.)
+  -- Measured on IDR rows, where no FX is needed: the raw file never applies it (1,475 of 1,475); new delta bookings
+  -- always do; a resent booking with the same total and discount carries the old value. No FX is used anywhere.
   SELECT
     BLV.*,
-    ROUND(BLV.gross_room_revenue_idr_amount * (1 - COALESCE(BLV.discount_percentage, 0)), 2) AS net_room_revenue_idr_amount
+    CASE
+      WHEN BLV.source_revenue_idr_amount IS NULL THEN NULL
+      WHEN GETVARIABLE('batch_id') = GETVARIABLE('initial_batch_id') THEN FALSE
+      WHEN PRV.booking_id IS NOT NULL
+        AND PRV.source_revenue_idr_amount IS NOT DISTINCT FROM BLV.source_revenue_idr_amount
+        AND PRV.discount_percentage IS NOT DISTINCT FROM BLV.discount_percentage
+        THEN PRV.is_discount_in_source_total
+      ELSE TRUE
+    END AS is_discount_in_source_total
   FROM
     bookings_latest_version AS BLV
+  LEFT JOIN
+    meta.booking_revenue_basis AS PRV
+    ON PRV.booking_id = BLV.booking_id
 ),
 
 bookings_with_filled_revenue AS (
-  -- revenue_basis (hiring team, 2026-11-28): 'net' = rate x nights x FX x (1 - discount) for every booking; the raw
-  -- file's undiscounted totals are a source bug. 'gross' = rate x nights x FX. 'as_given' = source value, missing
-  -- filled with gross. Revenue is never invented for a cancelled or no-show booking without a source value.
+  -- revenue_basis 'net' (default): the source total, discounted when the discount is not in it yet.
+  -- 'as_given': the source total unchanged. A missing total is computed only for IDR (rate x nights, no FX needed);
+  -- a missing non-IDR total stays NULL (flagged), and no revenue is invented for cancelled or no-show bookings.
   SELECT
-    BWR.*,
+    BDB.*,
     CASE
-      WHEN BWR.source_revenue_idr_amount IS NULL AND BWR.booking_status IN ('cancelled', 'no_show') THEN NULL
-      WHEN GETVARIABLE('revenue_basis') = 'net'
-        THEN COALESCE(BWR.net_room_revenue_idr_amount, BWR.source_revenue_idr_amount)
-      WHEN GETVARIABLE('revenue_basis') = 'gross'
-        THEN COALESCE(BWR.gross_room_revenue_idr_amount, BWR.source_revenue_idr_amount)
-      ELSE COALESCE(BWR.source_revenue_idr_amount, BWR.gross_room_revenue_idr_amount)
+      WHEN BDB.source_revenue_idr_amount IS NOT NULL
+        AND (GETVARIABLE('revenue_basis') = 'as_given' OR BDB.is_discount_in_source_total)
+        THEN BDB.source_revenue_idr_amount
+      WHEN BDB.source_revenue_idr_amount IS NOT NULL
+        THEN ROUND(BDB.source_revenue_idr_amount * (1 - COALESCE(BDB.discount_percentage, 0)), 2)
+      WHEN BDB.booking_status IN ('cancelled', 'no_show') THEN NULL
+      WHEN BDB.currency_code = 'IDR' AND GETVARIABLE('revenue_basis') = 'as_given'
+        THEN ROUND(BDB.rate_per_night_amount * BDB.num_nights, 2)
+      WHEN BDB.currency_code = 'IDR'
+        THEN ROUND(BDB.rate_per_night_amount * BDB.num_nights * (1 - COALESCE(BDB.discount_percentage, 0)), 2)
     END AS revenue_idr_amount
   FROM
-    bookings_with_revenue AS BWR
+    bookings_with_discount_basis AS BDB
 )
 
 SELECT
@@ -164,10 +165,7 @@ SELECT
   -- Pricing and Revenue
   BFR.rate_per_night_amount,
   BFR.discount_percentage,
-  BFR.fx_rate,
   BFR.source_revenue_idr_amount,
-  BFR.gross_room_revenue_idr_amount,
-  BFR.net_room_revenue_idr_amount,
   BFR.revenue_idr_amount,
   CASE
     WHEN LIST_CONTAINS(GETVARIABLE('revenue_statuses'), BFR.booking_status) THEN BFR.revenue_idr_amount
@@ -175,6 +173,7 @@ SELECT
   END AS recognised_revenue_idr_amount,
 
   -- Flags
+  BFR.is_discount_in_source_total,
   BFR.source_revenue_idr_amount IS NULL AND BFR.revenue_idr_amount IS NOT NULL AS is_revenue_imputed,
   BFR.is_checkout_repaired,
 
@@ -233,11 +232,26 @@ SELECT
   STB.booking_id,
   'revenue_imputed',
   'repaired',
-  'TotalRevenue_IDR missing; computed as ' || GETVARIABLE('revenue_basis') || ' room revenue'
+  'TotalRevenue_IDR missing; IDR booking, computed as rate x nights (' || GETVARIABLE('revenue_basis') || ')'
 FROM
   stg.bookings AS STB
 WHERE
   STB.is_revenue_imputed
+UNION ALL
+SELECT
+  GETVARIABLE('batch_id'),
+  'bookings',
+  STB.source_row_no,
+  STB.booking_id,
+  'revenue_missing_no_fx',
+  'flagged',
+  'TotalRevenue_IDR missing for a ' || STB.currency_code || ' booking; revenue left NULL (no FX table supplied)'
+FROM
+  stg.bookings AS STB
+WHERE
+  STB.revenue_idr_amount IS NULL
+  AND STB.source_revenue_idr_amount IS NULL
+  AND STB.booking_status NOT IN ('cancelled', 'no_show')
 UNION ALL
 SELECT
   GETVARIABLE('batch_id'),

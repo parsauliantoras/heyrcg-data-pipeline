@@ -28,6 +28,7 @@ class TestPipelineConfigDefaults:
             "extract_lookback_days": 1,
             "extract_date": "2024-03-28",
             "initial_watermark_at": "2024-03-28 00:00:00",
+            "initial_batch_id": "initial",
             "first_valid_from": "1900-01-01 00:00:00",
             "open_valid_to": "9999-12-31 00:00:00",
         }

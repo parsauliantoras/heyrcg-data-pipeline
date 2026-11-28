@@ -7,10 +7,9 @@ from heyrcg import constants
 
 
 class RevenueBasis(StrEnum):
-    """Which booking revenue the mart reports: recomputed net, recomputed gross, or the source value."""
+    """Which booking revenue the mart reports: the source total after discount, or the source total as given."""
 
     NET = "net"
-    GROSS = "gross"
     AS_GIVEN = "as_given"
 
 
@@ -50,6 +49,7 @@ class PipelineConfig:
             "extract_lookback_days": self.extract_lookback_days,
             "extract_date": constants.EXTRACT_DATE,
             "initial_watermark_at": constants.INITIAL_WATERMARK_AT,
+            "initial_batch_id": constants.INITIAL_BATCH_ID,
             "first_valid_from": constants.FIRST_VALID_FROM,
             "open_valid_to": constants.OPEN_VALID_TO,
         }
