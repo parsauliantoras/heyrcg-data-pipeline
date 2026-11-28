@@ -1,0 +1,327 @@
+# HeyRCG take-home — staging, Kimball mart and incremental load
+
+A local pipeline on **DuckDB**: plain SQL files, run in order by a small Python runner. It stages three dirty
+sources, builds a Kimball mart with an SCD2 customer dimension, and applies the 2024-04-01 delta incrementally
+and idempotently. Every repair or skipped row is logged with a reason in `meta.dq_issue`.
+
+Design spec: [`docs/specs/2026-11-28-heyrcg-pipeline-design.md`](docs/specs/2026-11-28-heyrcg-pipeline-design.md) ·
+decisions: [`docs/adr/`](docs/adr/) · plan: [`docs/plans/`](docs/plans/).
+
+## 1. Run it
+
+Needs only [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.12+ and DuckDB 1.4 LTS).
+
+```bash
+uv run heyrcg initial                          # reset warehouse, load the initial files (data/initial/)
+uv run heyrcg incremental --batch 2024-04-01   # apply data/delta/delta_*_2024-04-01.csv
+uv run pytest                                  # 103 tests, about 13 s
+```
+
+Other commands: `uv run heyrcg check` (blocking data checks), `uv run heyrcg rebuild [--from <batch>]`
+(rebuild staging and mart from raw by replaying every batch). The warehouse is `warehouse/heyrcg.duckdb`; it opens
+in DBeaver (DuckDB driver). Report views read their settings from `meta.report_config`, so they work in any session.
+
+| Command | Measured (Apple Silicon laptop) | Budget |
+|---|---|---|
+| `initial` | 0.48 s, peak RSS 196 MB | 30 s, 1 GB |
+| `incremental` | 0.09 s | 10 s |
+| DuckDB file after both | 23.9 MB | 100 MB |
+| full test suite | 13 s | 120 s |
+
+## 2. Architecture
+
+```
+data/initial/*.csv ─┐                      ┌─ meta.watermark, run_log, landed_file (checksums), dq_issue, report_snapshot
+data/delta/*.csv  ──┼─► raw.*  ──► stg.* ──┼─► mart.dim_customer (SCD2) · dim_hotel · dim_date · dim_product
+                    │   all VARCHAR,  per   │   mart.fact_bookings · fact_pos_transactions
+                    │   by header,    batch │   mart.rpt_monthly_revenue_by_hotel · rpt_fnb_revenue_per_guest
+                    │   + lineage     typed,└─► sql/90_checks (blocking; roll back the batch on failure)
+                    │                 cleaned,
+                    │                 deduplicated
+sql/00_meta  10_raw  20_staging  30_mart  40_incremental  50_reports  90_checks      heyrcg/ (cli, pipeline, landing, runner, checks, config)
+```
+
+- **raw**: every column as text, under its source header name, plus `batch_id`, `source_file`, `source_row_no`,
+  `loaded_at`. Append-only across batches; replaced within a batch. `meta.landed_file` keeps a SHA-256 per file.
+- **stg**: one batch at a time. The delta files go through **the same staging SQL** as the initial load (the brief
+  says deltas are untrusted).
+- **mart**: Kimball star. Facts use surrogate keys; `-1` is the unknown member in every dimension.
+- **Open business rules** (still waiting on the hiring team) are settings in `heyrcg/config.py`
+  (see §9). Changing one value and running `rebuild` changes the numbers.
+
+## 3. Part 1 — staging decisions
+
+Principle: **flag, don't drop.** A row leaves staging only when its business key is broken (missing id, or a key
+date that cannot be parsed). Every action is a row in `meta.dq_issue` (`repaired`, `flagged`, `deduplicated`,
+`rejected` = kept out of staging, `skipped` = staged but its change not applied). `meta.v_batch_reconciliation`
+proves raw = staged + rejected + deduplicated for each batch and source (tested).
+
+Naming: snake_case, suffixes `_id`, `_date`, `_at`, `_amount`, `_percentage`, `num_`. Dates are `DATE`
+(YYYY-MM-DD); timestamps have no time zone in the source and are stored as given.
+
+| Source | Rule | Rows (initial) | What we did |
+|---|---|---|---|
+| bookings | 18 status spellings (after lower/trim) | 3,200 | `seeds/status_map.csv` → confirmed 1,536 · checked_in 655 · checked_out 391 · cancelled 505 · no_show 113. "completed" → checked_out (assumption) |
+| bookings | `is_loyalty_member` = 1/true/yes, 0/false/no, blank | 458 blank | TRUE / FALSE / NULL. Kept on the booking: it disagrees across one customer's bookings for 534 of 783 customers, so it is not a customer attribute |
+| bookings | check-out 1–3 days **before** check-in | 122 | `nights` and revenue agree with each other, the dates do not. Trusting check-in fits all 122 (on/after `created_at`, inside Q1); the other reading breaks 4 and moves 10 out of Q1. → `check_out_date = check_in_date + nights`, original kept in `source_check_out_date` (`repaired`) |
+| bookings | `TotalRevenue_IDR` blank | 140 | 109 filled with gross room revenue = rate × nights × FX (`repaired`, `is_revenue_imputed`). The other 31 are cancelled / no-show and stay NULL: we never invent revenue for them |
+| bookings | FX | — | `seeds/fx_rate.csv`, measured from the data: USD 15,800 · SGD 11,700 · AUD 10,200 (initial) / 10,400 (delta). A seed, because the delta mixes discounted and undiscounted rows, so an FX rate implied from the batch is wrong |
+| bookings | same customer, hotel and dates, different id | 4 | kept, `flagged` (BKG-00879/03055, BKG-01747/03126) |
+| bookings | dedup key `booking_id` | 0 (initial) / 3 (delta) | latest `updated_at`, then last row in the file |
+| customers | dedup key `customer_id` | 50 | 50 ids appear twice (18 identical, 32 differ only in email; none differ in tier). Survivor: latest `updated_at`, valid email, most filled fields, last row |
+| customers | email | 199 | lower/trim; invalid format `flagged`, not repaired |
+| customers | tier blank | — | stored as `Unknown` (a value; see §4) |
+| POS | dedup key `pos_transaction_id` | 340 | all 340 pairs are exact copies |
+| POS | 5 date formats | 12,059 | parsed by pattern. `-` is **month-first** (no row has first field > 12; 1,547 have second field > 12), `/` is **day-first** (mirror image). All rows parse into 2024-01-01..2024-03-31 |
+| POS | `total_amount` like `IDR 220,000`, float noise | 1,851 | strip `IDR`, spaces, commas → `DECIMAL(18,2)` |
+| POS | `unit_price` blank | 451 | total ÷ quantity (`repaired`) |
+| POS | `hotel_name` blank | 575 | from outlet → hotel map built from the data (14 outlets, each maps to one hotel) |
+| POS | item spellings | 23 (lower/trim) | → 15 products (`seeds/product_map.csv`), category from product |
+| POS | dated on/after the 28 Mar extract | 579 (127.1M IDR) | kept, `is_after_extract`; left out of reports by default (§9) |
+
+## 4. Part 2 — the mart
+
+- **`dim_customer`, SCD2 on `loyalty_tier`.** `valid_from` / `valid_to` (exclusive; `9999-12-31` = current),
+  `is_current`, `version_no`, `is_inferred`.
+  - **SCD1 (overwrite on every version):** name, email, phone, city, nationality, joined_date. They are
+    corrections or contact data; no report needs their history, and keeping old emails or phone numbers has no value.
+  - **First version of every customer starts 1900-01-01**, whichever file it comes from. Raw has no effective dates,
+    and 29 bookings were created before the customer's `joined_date`; the new customers CUST10001–06 have bookings
+    created on 03-28 but `updated_at` on 03-29.
+  - **`Unknown` tier is a value.** Blank → Bronze (CUST00001) opens a new version: history shows only what we knew and when.
+  - **Inferred member** for a customer id used by a fact but absent from every customer file (CUST19999). When the real
+    record arrives, it fills that row in place (no new version), so facts keep their key.
+- **`dim_hotel`** (6 hotels, `hotel_id` = slug of the name, so a new hotel in a delta still gets a key),
+  **`dim_date`** (2023-10-01..2024-12-31: wider than Q1–Q2 because `created_at` starts in Oct 2023 and some delta stays
+  are later), **`dim_product`** (15, small bonus).
+- **`fact_bookings`**: one row per `booking_id`. `customer_sk` = **the version valid at booking `created_at`**.
+  Revenue columns: `source_revenue_idr_amount` (as given), `gross_…` (rate × nights × FX), `net_…` (gross × (1 − discount)),
+  `revenue_idr_amount` (default: as given, NULL filled with gross), `recognised_revenue_idr_amount`
+  (= revenue for revenue statuses, else 0). Physically ordered by created date (see §10).
+- **`fact_pos_transactions`**: one row per POS line; `customer_sk` = version valid on the transaction date, `-1` when no customer.
+- **Audit**: `created_at`, `updated_at` (pipeline time) and `batch_id` on every table. Rows are updated only when their
+  content hash changes, so a rerun leaves audit columns alone (tested).
+
+**Null strategy.** Foreign keys are never NULL (`-1` or an inferred member). Dimension text attributes use `'Unknown'`.
+**Measures stay NULL when unknown, never 0** — the one exception is `recognised_revenue_idr_amount`, which is defined as 0
+for statuses that do not earn revenue. Every imputed value has an `is_*_imputed` flag. Boolean NULL means unknown.
+
+**The two questions:** `mart.rpt_monthly_revenue_by_hotel` (room, F&B and total revenue per hotel and month) and
+`mart.rpt_fnb_revenue_per_guest`. March 2024 after the delta: room 11,899.1M IDR, F&B 767.3M IDR (all 6 hotels).
+
+## 5. Part 3 — incremental load
+
+One transaction per batch (`heyrcg incremental --batch 2024-04-01`):
+
+1. If this batch was applied before **with different file content** (checksum) → refuse, exit code 2, point to
+   `rebuild --from`. Same content → run again (safe resend).
+2. Land the delta files into raw, then stage them with the same SQL as the initial load.
+3. **Customers (SCD2), one split rule** (`sql/40_incremental/02_customer_scd2.sql`). For each tier event at time *t*,
+   find the version V that covers *t*. Same tier as before → no-op. Different tier → V ends at *t*, a new version
+   starts at *t*. If the new version would have the same tier as the next version W, W is extended back instead.
+   No version is ever deleted. When V is the current version this is the normal close-and-open; when V is a closed
+   version it is a late file. SCD1 attributes are written only when the row is newer than what is stored.
+4. Inferred members for orphan customer ids.
+5. **`fact_bookings` MERGE** on `booking_id`: update only when the source is **newer** and its **content differs**;
+   insert new ids. Each staged booking gets one outcome (inserted / updated / skipped_stale / skipped_unchanged).
+6. **Re-key** facts inside each new SCD2 window (bookings by created date, POS by transaction date).
+7. Report snapshot, **blocking checks** (any failure rolls back everything, watermark included), then the watermark moves.
+
+**Watermark.** `meta.watermark(source, watermark_at)`, seeded at `2024-03-28 00:00:00` for bookings, customers and
+pos_transactions. After a batch it becomes `GREATEST(old, latest applied updated_at)` and never moves back: after
+2024-04-01, bookings `2024-03-31 20:57:00`, customers `2024-03-31 18:10:00`, POS unchanged (no POS delta, no `updated_at`).
+**It records progress; it does not decide which row wins.** Each row is compared with what the mart holds. This departs
+from the brief's wording "only process rows newer than the watermark" on purpose: a file that arrives late (the
+04-02 file before 04-01) is then applied without anyone running a manual command, and BKG-00012 is still not applied
+(see edge cases). For a pull from a live source, the extract boundary would be `watermark − 1 day` (setting
+`extract_lookback_days`), which is safe because the merge is idempotent.
+
+**Assumption:** the initial files have no `updated_at`, so initial rows count as updated at the extract time
+`2024-03-28 00:00:00` (the brief's watermark start). Under another reading, BKG-00012 (03-20) and CUST00010's Gold row
+(03-28 08:00) would be decided differently.
+
+### Edge cases found in the delta
+
+| Case | Rows | What we did |
+|---|---|---|
+| Same booking twice in one file, different content | BKG-00002 (03-28 15:00 no change; 03-29 `cnx`, revenue 0) | dedup keeps the 03-29 row → booking cancelled; earlier row logged `booking_deduplicated` |
+| Exact duplicate rows | BKG-10004, BKG-10018; CUST00010 Platinum | dropped, logged `deduplicated` |
+| Update older than what we hold | BKG-00012 (`updated_at` 03-20 < 03-28; would move status back to `confirmed`) | not applied, `stale_update` (`skipped`) |
+| Booking changes | BKG-00003, 00006 (checked out), 00010 (4 → 6 nights, +7.26M), 00011 (cancelled, revenue 0), 00013 (discount applied, 32.5M → 29.3M) | updated by the MERGE |
+| Late-arriving March stays | BKG-10048, 10049, 10050 (check-in 03-22..03-27, not in the 28 Mar extract) | inserted; they change March revenue |
+| Booking for an unknown customer | BKG-10047 → CUST19999 | inferred member, `orphan_customer_id` (`flagged`) |
+| Bookings for customers that exist only in the delta | BKG-10041..10046 → CUST10001..06 | customers load before facts → real versions, not inferred |
+| Two tier changes for one customer in one file | CUST00006 Silver → Gold (03-30 10:30) → Platinum (03-31 18:10) | 3 versions |
+| Row after the watermark that changes nothing | CUST00010 Gold at 03-28 08:00 | no-op, no new version |
+| Tier spelling | "gold" (CUST00012), "SILVER" (CUST00020) | cleaned by `seeds/tier_map.csv` before the change test |
+| Blank tier → real tier | CUST00001 → Bronze | new version (Unknown, then Bronze) |
+| Type 1 change only | CUST00011 phone filled, CUST00002 email fixed | updated in place on all versions, no new version |
+| New customers | CUST10001..06 | version 1 from 1900-01-01 |
+| New city value | "Perth" (new customer) | stored as given (city is free text) |
+| Facts after a tier change | POS-011464 (CUST00001), POS-011447 (CUST00024), both on 03-30 | re-keyed to the new version (2 rows) |
+| Revenue rules differ between raw and delta | discount ignored in raw, applied in new delta rows; AUD 10,200 vs 10,400 | revenue kept as given (§9), FX seed per batch date |
+
+### Idempotency — run 1 vs run 2 of the same batch
+
+| Count | Run 1 | Run 2 |
+|---|---|---|
+| bookings staged | 57 | 57 |
+| inserted / updated | 50 / 6 | 0 / 0 |
+| skipped stale / unchanged | 1 / 0 | 1 / 56 |
+| deduplicated in file | 3 | 3 |
+| customer versions closed / inserted | 7 / 8 | 0 / 0 |
+| new customers / SCD1-only updates / no-op events | 6 / 2 / 1 | 0 / 0 / 17 |
+| facts re-keyed | 2 | 0 |
+
+Tests (`tests/integration/test_idempotency.py`): after run 2, a fingerprint of **every mart table** and `meta.dq_issue`
+equals the one after run 1, and `updated_at` does not move. The same business result comes out when the delta rows are
+reversed, split into two batches, or split with the later batch applied first. `rebuild` from raw gives the incremental
+result. Each of these tests was seen to fail on purpose: with the MERGE guard removed, or with the re-key disabled.
+
+### How did March 2024 revenue by hotel change after the increment? (R3.6)
+
+Room revenue, March by check-in date, revenue statuses only (`meta.report_snapshot`, `after_initial` vs `after_2024-04-01`):
+
+| Hotel | Before | After | Change | Why |
+|---|---|---|---|---|
+| Alaya Ubud | 1,910,826,147 | 1,918,090,885 | **+7,264,738** | BKG-00010 extended from 4 to 6 nights |
+| Bisma Eight | 1,979,115,598 | 1,960,167,118 | **−18,948,480** | BKG-00002 cancelled (−26,148,480); late booking BKG-10049 (+7,200,000) |
+| The Mulia Nusa Dua | 2,029,483,376 | 2,064,843,376 | **+35,360,000** | late bookings BKG-10048 (+15,600,000) and BKG-10050 (+19,760,000) |
+| Katamama Resort, Komaneka Bisma, The Layar Seminyak | — | — | 0 | no March change (BKG-00003 only changed status) |
+| **Total** | 11,875,432,121 | 11,899,108,379 | **+23,676,258** | |
+
+The other delta changes fall outside March: BKG-00011 and BKG-00013 are January stays, and 47 of the 50 new bookings
+check in during April or later. If cancelled bookings were counted at their stored revenue, the March total would be
+14,439M instead of 11,899M, but the change per hotel would be the same (the delta sets the cancelled revenue to 0).
+
+## 6. Where data-quality tests live
+
+- **Row level, in staging** (`sql/20_staging`): each rule writes `meta.dq_issue`; a bad row is repaired, flagged or kept
+  out, never silently lost; `meta.v_batch_reconciliation` checks the counts.
+- **Blocking, after the mart changes** (`sql/90_checks`, run inside the batch transaction): every fact key resolves;
+  SCD2 has no overlapping versions and exactly one current version; `loyalty_tier` holds accepted values; the MERGE source
+  has one row per key (DuckDB applies one of several matching source rows without an error — measured); every staged
+  booking has exactly one merge outcome. Key uniqueness is enforced by PRIMARY KEY constraints. A failure rolls back the
+  batch and leaves the watermark where it was (tested).
+- **Unit and integration tests** (`tests/`): exact expected counts from the real files, plus YAML scenarios for late files.
+
+## 7. Backfill (a bug in the March data)
+
+Fix the staging rule or seed, then `uv run heyrcg rebuild`. Raw keeps every batch, so the mart is rebuilt by replaying
+the initial batch and every delta in order through the same SQL. If a delivered file itself was wrong, put the corrected
+file in place and run `uv run heyrcg rebuild --from <batch>`: that batch and later ones are landed again first. A plain
+re-run cannot fix logic, because the `updated_at` guard keeps rows whose timestamp did not change. At 100× this is a full
+replay (fine for DuckDB at this size; in a warehouse, replay only the affected date partitions — see §10).
+
+## 8. Requirements traceability
+
+| Req | Where | Test | Status |
+|---|---|---|---|
+| R1.1–R1.5 staging | `sql/20_staging/` | `test_staging.py` | done |
+| R2.1 SCD2 + SCD1 choice | `30_mart/04_dim_customer_initial.sql`, `40_incremental/02_customer_scd2.sql` | `test_customer_scd2.py` | done |
+| R2.2–R2.5 dims and facts | `sql/30_mart/` | `test_mart.py`, `test_initial.py` | done |
+| R2.6 surrogate keys, as-of join | `30_mart/06_fact_bookings_source.sql` | `test_fact_bookings_customer_asof` | done |
+| R2.7 audit columns | all mart tables | `test_audit_columns_unchanged_on_rerun` | done |
+| R2.8 null strategy | §4 | staging and mart tests | done |
+| R2.9 the two questions | `sql/50_reports/02_report_views.sql` | `TestReportViews` | done |
+| R2.10 bonus | `dim_product` only; marketing landed in raw only | — | partly |
+| R3.1 watermark | `meta.watermark`, `07_watermark_advance.sql` | watermark tests | done, **departs from the brief's wording** (§5) |
+| R3.2 MERGE, no rebuild | `04_fact_bookings_merge.sql` | `test_incremental_booking_counts` | done |
+| R3.3 SCD2 incremental | `02_customer_scd2.sql` | `TestScd2Delta`, `TestScd2LateFiles` | done |
+| R3.4 idempotency | — | `test_idempotency.py` | done |
+| R3.5 edge cases | table in §5 | per-case tests | done |
+| R3.6 March change | `meta.report_snapshot` | `test_march_revenue_change` | done |
+| R3.7 untrusted delta | same staging SQL | `TestStagingBookingsDelta` | done |
+| R4.1–R4.3 | §10 | — | done |
+
+## 9. Assumptions waiting on the hiring team
+
+Questions were sent on 2026-11-28. Each default is one setting in `heyrcg/config.py`; the March figures below come
+from running the pipeline with the other value.
+
+| Question | Default we chose, and why | March 2024 under the other answer |
+|---|---|---|
+| Revenue before or after discount? | **As given by the source.** Raw ignores the discount, new delta rows apply it; rewriting their numbers would hide that. Missing revenue is filled with gross (the raw method). | Filling missing revenue with net instead: room revenue 11,837.3M (−61.8M) |
+| Which statuses count as revenue? | confirmed, checked_in, checked_out. A cancelled or no-show booking earns no room revenue; the delta itself sets cancelled revenue to 0. | Counting cancelled and no-show at stored revenue: 14,439.5M (+2,540.4M) |
+| Which date puts revenue in a month? | Check-in date (simple, matches how the delta changes are explained). | Spread per night stayed: 12,323.3M (+424.2M) |
+| What is a "guest" for F&B per guest? | Customers who bought F&B that month at that hotel (lines with a known customer). Unattributed revenue is shown in its own column. | Guests with a stay that month: e.g. Alaya Ubud 1,023,779 per guest (145 guests) instead of 306,283 (371 F&B customers) |
+| POS rows dated on/after the 28 Mar extract? | Kept in the fact, left out of reports (579 rows, 127.1M). | Included: March F&B 894.5M instead of 767.3M |
+
+## 10. Part 4 answers
+
+### 10.1 Snowflake with 500M rows in `fact_bookings`, and how Fabric compares
+
+- **Clustering.** Cluster on booking created date (`created_date_key`). New and changed bookings arrive in created-date
+  order, so the natural order is kept and automatic clustering has little to do (watch `AUTOMATIC_CLUSTERING_HISTORY`).
+  Revenue queries filter by check-in, but check-in is at most 90 days after created date in this data, so a report can add
+  `created_date_key BETWEEN check-in month − 90 days AND month end` and still prune well.
+- **A MERGE that does not scan the table.** `booking_id` is not clustered, so add a range on the clustered column to the
+  `ON` clause, taken from the delta itself: `AND tgt.created_date_key BETWEEN :min_created AND :max_created`. Snowflake
+  prunes micro-partitions by their min/max metadata. The SCD2 re-key uses the same idea (customer + date window).
+  Micro-partitions are immutable, so an update rewrites every partition it touches; what matters is how many. In our
+  DuckDB benchmark (20M rows, 163 row groups; a DuckDB result, not Snowflake), 1,000 late tier events re-keyed ~1,000 rows
+  and touched **1–4 row groups when the table was ordered by date, but 162–163 (~100%) in random order**.
+- **Warehouse size and predictable cost.** The daily delta is small: an X-Small or Small warehouse for loads, a separate one
+  for BI, `AUTO_SUSPEND = 60`, a resource monitor with a monthly credit quota, query tags per job. Size up only for a
+  backfill, and replay only the affected date range. Check `QUERY_HISTORY` partitions scanned vs total after each change.
+- **Fabric.** In a **Lakehouse** (Delta tables, Spark), MERGE/UPDATE with deletion vectors marks changed rows instead of
+  rewriting files at once; OPTIMIZE (or REORG) rewrites later, and V-Order/Z-Order on created date plays the role of
+  clustering. A **Warehouse** gives T-SQL and the same table format; check its current MERGE support before relying on it.
+  The main difference is **shared capacity**: a large backfill consumes the same capacity units as the reports and can
+  throttle them, so schedule it off-peak or on a separate capacity. Snowflake isolates this by giving each workload its own warehouse.
+
+Sources: [Snowflake micro-partitions & clustering](https://docs.snowflake.com/en/user-guide/tables-clustering-micropartitions),
+[Snowflake adaptive DML write path](https://www.snowflake.com/en/blog/engineering/adaptive-warehouses-dml-performance/),
+[Fabric Delta deletion vectors](https://learn.microsoft.com/en-us/fabric/data-engineering/delta-lake-deletion-vectors),
+[Fabric Delta optimization & V-Order](https://learn.microsoft.com/en-au/fabric/data-engineering/delta-optimization-and-v-order).
+
+### 10.2 Note to a General Manager (Bisma Eight)
+
+> Hi, a quick note about your March room revenue. In the booking data we receive, cancelled bookings still carry their
+> original price. If we counted them, Bisma Eight's March room revenue would show about 2.27 billion rupiah. Those guests
+> never stayed, so our report leaves them out and shows 1.96 billion. This is the number we believe reflects what the hotel
+> really earned.
+>
+> The figure also moved slightly after the latest update: one guest cancelled a 26.1 million booking after our first
+> snapshot, and one stay worth 7.2 million reached us late. Together that is 18.9 million less.
+>
+> We have asked head office to confirm how cancellations should be counted. If they decide differently, we will update the
+> report and tell you before month-end. Please let us know if this does not match your front-desk records.
+
+### 10.3 An AI assistant over the mart
+
+- **A semantic layer between the assistant and the tables.** Metrics are defined once ("room revenue" =
+  `recognised_revenue_idr_amount` by check-in month, "F&B per guest" = the view's rule). The assistant chooses metrics,
+  dimensions and filters from that layer; it does not write free SQL against raw or staging tables. Every answer shows the
+  metric definition it used and the data's freshness (the watermark).
+- **Each manager sees only their hotel, enforced in the warehouse, not in the prompt.** An entitlement table maps
+  user → `hotel_id` (the hotel **business key**, so it survives a rebuild that renumbers `hotel_sk`). A row access policy
+  (Snowflake) or row-level security (Fabric) filters every fact and view by the session user. The assistant connects with
+  that user's identity and a read-only role, so even a wrong generated query cannot return another hotel's rows.
+- **Guardrails:** result size and cost limits, logging of every question and query, and a test set of known questions with
+  known answers (e.g. the R3.6 table) that runs whenever metrics or prompts change.
+
+## 11. How AI was used
+
+Claude Code (Anthropic) was used throughout, under my direction:
+
+- **Profiling and gap report:** scripts profiled the six CSVs (formats, duplicates, orphans, delta overlaps). I checked the
+  findings and sent the open questions in §9 to the hiring team.
+- **Design:** the assistant proposed options; I made the decisions — DuckDB + SQL + a Python runner, revenue "as given",
+  **SCD2 split in place** for late files (after asking for its cost at scale to be measured, §10.1), Unknown tier opens a
+  version, and the watermark comparing every row. Each design section was reviewed by a separate reviewer agent before I
+  approved it.
+- **Code:** written test-first (103 tests). Tests that guard important behaviour were also shown to fail on purpose.
+  I reviewed the code and can walk through each step.
+- **Checks on the AI's work:** expected numbers in the tests were cross-checked against the raw files. Two mistakes made
+  during the work were caught by tests — dq rows that changed on a rerun, and a reconciliation that was wrong after the merge —
+  and both are fixed with regression tests.
+
+## 12. How to add a source
+
+1. Add the raw table to `sql/10_raw/01_raw_tables.sql` and its name to `landing.SourceTable`.
+2. Put files as `data/initial/raw_<entity>.csv` / `data/delta/delta_<entity>_<batch>.csv` (discovered by name).
+3. Add `sql/20_staging/NN_stg_<entity>.sql` (write `meta.dq_issue` rows; add it to `09_dq_reconcile.sql`).
+4. Add dimension or fact SQL in `sql/30_mart/` and, if it changes incrementally, a MERGE in `sql/40_incremental/`
+   listed in `constants.INCREMENTAL_SQL_FILES`.
+5. Add tests with exact expected counts.
