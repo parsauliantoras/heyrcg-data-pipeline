@@ -2,6 +2,7 @@
 -- placeholder version (is_inferred, Unknown attributes) so the fact keeps its business key.
 -- When the real customer arrives, the SCD2 step overwrites this row in place (docs/specs §6).
 -- Runs in the initial build and in every incremental batch, after the customer SCD2 step.
+-- A booking is flagged while its customer has no real (non-inferred) row, so a rerun logs the same issue.
 
 INSERT INTO meta.dq_issue (batch_id, source_table, source_row_no, business_key, rule_code, action, detail)
 SELECT
@@ -23,6 +24,7 @@ WHERE
       mart.dim_customer AS DCU
     WHERE
       DCU.customer_id = STB.customer_id
+      AND NOT DCU.is_inferred
   );
 
 INSERT INTO mart.dim_customer (

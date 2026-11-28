@@ -36,13 +36,16 @@ def _run_command(connection: duckdb.DuckDBPyConnection, arguments: argparse.Name
         if arguments.command == "incremental":
             summary = pipeline.run_incremental(connection, pipeline_config, arguments.batch, Path(arguments.delta_dir))
             LOGGER.info("batch %s applied: %s", arguments.batch, summary.counts)
+        if arguments.command == "rebuild":
+            summaries = pipeline.rebuild(connection, pipeline_config, arguments.from_batch, Path(arguments.delta_dir))
+            LOGGER.info("rebuilt batches: %s", [summary.batch_id for summary in summaries])
         if arguments.command == "check":
             checks.assert_checks_pass(connection)
             LOGGER.info("all blocking checks pass")
     except pipeline.BatchConflictError as error:
         LOGGER.error("%s", error)
         return 2
-    except (checks.CheckFailedError, pipeline.InitialLoadMissingError) as error:
+    except (checks.CheckFailedError, pipeline.InitialLoadMissingError, FileNotFoundError) as error:
         LOGGER.error("%s", error)
         return 1
     return 0
@@ -63,6 +66,13 @@ def _build_parser() -> argparse.ArgumentParser:
     incremental_parser.add_argument("--batch", required=True, help="batch id, e.g. 2024-04-01")
     incremental_parser.add_argument(
         "--delta-dir", default=str(constants.DATA_DELTA_DIR), help="folder with delta_<entity>_<batch>.csv files"
+    )
+    rebuild_parser = subparsers.add_parser(
+        "rebuild", parents=[database_options], help="rebuild staging and mart from raw by replaying every batch"
+    )
+    rebuild_parser.add_argument("--from", dest="from_batch", help="re-land this batch and later ones first")
+    rebuild_parser.add_argument(
+        "--delta-dir", default=str(constants.DATA_DELTA_DIR), help="folder with corrected delta files"
     )
     subparsers.add_parser("check", parents=[database_options], help="run the blocking data checks")
     return parser

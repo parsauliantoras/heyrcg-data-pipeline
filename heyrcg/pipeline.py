@@ -67,6 +67,54 @@ def run_incremental(
     return summary
 
 
+def rebuild(
+    connection: duckdb.DuckDBPyConnection,
+    pipeline_config: config.PipelineConfig,
+    from_batch_id: str | None = None,
+    delta_dir: Path = constants.DATA_DELTA_DIR,
+) -> list[RunSummary]:
+    """Rebuild staging and mart from raw: the initial batch, then every landed delta batch in order.
+
+    With from_batch_id, that batch and later ones are first re-landed from delta_dir (corrected files).
+    """
+    started_at = datetime.datetime.now()
+    _assert_initial_load_exists(connection)
+    sql_runner = runner.SqlRunner(connection)
+    with runner.transaction(connection):
+        if from_batch_id:
+            _reland_batches_from(connection, from_batch_id, delta_dir)
+        delta_batch_ids = _list_landed_delta_batches(connection)
+        _reset_mart(connection, sql_runner)
+        initial_summary = _build_initial_from_raw(connection, sql_runner, pipeline_config)
+        batch_summaries = [
+            _apply_batch_from_raw(connection, sql_runner, pipeline_config, batch_id) for batch_id in delta_batch_ids
+        ]
+        summaries = [initial_summary, *batch_summaries]
+        for summary in summaries:
+            _write_run_log(connection, RunSummary(batch_id=summary.batch_id, command="rebuild", counts=summary.counts), "succeeded", started_at)
+    return summaries
+
+
+def compute_table_fingerprint(
+    connection: duckdb.DuckDBPyConnection,
+    table_name: str,
+    exclude_columns: tuple[str, ...] = (),
+) -> str:
+    """Return an order-independent md5 over every row of the table, leaving out the given columns."""
+    schema_name, bare_table_name = table_name.split(".")
+    column_rows = connection.execute(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema = $schema_name AND table_name = $table_name ORDER BY ordinal_position",
+        {"schema_name": schema_name, "table_name": bare_table_name},
+    ).fetchall()
+    column_list = ", ".join(f'"{row[0]}"' for row in column_rows if row[0] not in exclude_columns)
+    fingerprint = connection.execute(
+        f"SELECT md5(COALESCE(string_agg(row_md5, ',' ORDER BY row_md5), '')) "
+        f"FROM (SELECT md5(CAST(ROW({column_list}) AS VARCHAR)) AS row_md5 FROM {table_name})"
+    ).fetchone()[0]
+    return fingerprint
+
+
 def _apply_batch(
     connection: duckdb.DuckDBPyConnection,
     sql_runner: runner.SqlRunner,
@@ -74,9 +122,20 @@ def _apply_batch(
     batch_id: str,
     delta_files: dict[landing.SourceTable, Path],
 ) -> RunSummary:
-    """Run the incremental steps for one batch inside the caller's transaction."""
+    """Land the batch's files and run the incremental steps inside the caller's transaction."""
     for source_table, csv_path in delta_files.items():
         landing.land_file(connection, batch_id, source_table, csv_path)
+    summary = _apply_batch_from_raw(connection, sql_runner, pipeline_config, batch_id)
+    return summary
+
+
+def _apply_batch_from_raw(
+    connection: duckdb.DuckDBPyConnection,
+    sql_runner: runner.SqlRunner,
+    pipeline_config: config.PipelineConfig,
+    batch_id: str,
+) -> RunSummary:
+    """Stage an already landed batch and apply it: SCD2, MERGE, reports, checks, watermarks."""
     _set_batch_variables(sql_runner, pipeline_config, batch_id, batch_id[:10])
     sql_runner.run_directory(constants.SQL_DIR / "20_staging")
     for relative_path in constants.FACT_SOURCE_SQL_FILES + constants.INCREMENTAL_SQL_FILES:
@@ -99,6 +158,16 @@ def _build_initial(
     initial_files = landing.discover_initial_files(constants.DATA_INITIAL_DIR)
     for source_table, csv_path in initial_files.items():
         landing.land_file(connection, constants.INITIAL_BATCH_ID, source_table, csv_path)
+    summary = _build_initial_from_raw(connection, sql_runner, pipeline_config)
+    return summary
+
+
+def _build_initial_from_raw(
+    connection: duckdb.DuckDBPyConnection,
+    sql_runner: runner.SqlRunner,
+    pipeline_config: config.PipelineConfig,
+) -> RunSummary:
+    """Stage the landed initial batch, build the mart, seed watermarks, check and snapshot."""
     _set_batch_variables(sql_runner, pipeline_config, constants.INITIAL_BATCH_ID, constants.EXTRACT_DATE)
     sql_runner.run_directory(constants.SQL_DIR / "20_staging")
     sql_runner.run_directory(constants.SQL_DIR / "30_mart")
@@ -176,6 +245,34 @@ def _collect_incremental_counts(connection: duckdb.DuckDBPyConnection, batch_id:
         "facts_rekeyed": num_facts_rekeyed,
     }
     return counts
+
+
+def _reland_batches_from(connection: duckdb.DuckDBPyConnection, from_batch_id: str, delta_dir: Path) -> None:
+    """Re-land the files of from_batch_id and every later landed batch found in delta_dir."""
+    landed_batch_ids = _list_landed_delta_batches(connection)
+    batch_ids_to_reland = sorted({from_batch_id, *[batch_id for batch_id in landed_batch_ids if batch_id > from_batch_id]})
+    for batch_id in batch_ids_to_reland:
+        for source_table, csv_path in landing.discover_delta_files(delta_dir, batch_id).items():
+            landing.land_file(connection, batch_id, source_table, csv_path)
+
+
+def _list_landed_delta_batches(connection: duckdb.DuckDBPyConnection) -> list[str]:
+    """Return the landed delta batch ids in apply order."""
+    rows = connection.execute(
+        "SELECT DISTINCT batch_id FROM meta.landed_file WHERE batch_id <> $initial ORDER BY batch_id",
+        {"initial": constants.INITIAL_BATCH_ID},
+    ).fetchall()
+    batch_ids = [row[0] for row in rows]
+    return batch_ids
+
+
+def _reset_mart(connection: duckdb.DuckDBPyConnection, sql_runner: runner.SqlRunner) -> None:
+    """Drop staging and mart and clear derived metadata; raw and landed_file stay as the source of truth."""
+    for schema_name in ("mart", "stg"):
+        connection.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE")
+    for table_name in ("meta.watermark", "meta.dq_issue", "meta.report_snapshot"):
+        connection.execute(f"DELETE FROM {table_name}")
+    sql_runner.run_file(constants.SQL_DIR / "00_meta" / "01_schemas.sql")
 
 
 def _reset_warehouse(connection: duckdb.DuckDBPyConnection, sql_runner: runner.SqlRunner) -> None:
