@@ -95,17 +95,22 @@ Naming: snake_case, suffixes `_id`, `_date`, `_at`, `_amount`, `_percentage`, `n
   **`dim_date`** (2020-01-01..2030-12-31: wider than Q1–Q2 because `created_at` starts in Oct 2023 and later deltas
   carry future stays, so a valid date never falls back to `-1`), **`dim_product`** (15, small bonus).
 - **`fact_bookings`**: one row per `booking_id`. `customer_sk` = **the version valid at booking `created_at`**.
-  Revenue columns: `source_revenue_idr_amount` (as given), `is_discount_in_source_total`, `revenue_idr_amount`
-  (source total after discount; `config.revenue_basis`), `recognised_revenue_idr_amount`
-  (= revenue for confirmed / checked-in / checked-out, else 0). Physically ordered by created date (see §10).
+  Two money columns: `booking_value_idr_amount` (value of the booking after discount, cancelled included) and
+  **`revenue_idr_amount`** (the final room revenue: booking value for confirmed / checked-in / checked-out, 0 for
+  cancelled and no-show — the one reports use). Physically ordered by created date (see §10).
 - **`fact_pos_transactions`**: one row per POS line; `customer_sk` = version valid on the transaction date, `-1` when no customer.
-- **Audit**: `created_at`, `updated_at` (pipeline time) and `batch_id` on every table. Rows are updated only when their
-  content hash changes, so a rerun leaves audit columns alone (tested).
+- **The mart is stakeholder-facing:** only keys, business columns, data-quality flags (`is_revenue_imputed`,
+  `is_checkout_repaired`, …) and `created_at` / `updated_at`. Every column has a description (`COMMENT ON COLUMN`, shown
+  in DBeaver). Source values stay in `raw` and `stg`; pipeline-control columns (`source_updated_at`, `row_hash`, the
+  re-key date, the stored source total and discount basis, `batch_id`) live in `meta.fact_bookings_load_state`,
+  `meta.fact_pos_load_state` and `meta.customer_load_state`.
+- **Audit**: `created_at` and `updated_at` (pipeline time) on every table. Rows are updated only when their content hash
+  changes, so a rerun leaves audit columns alone (tested).
 
 **Null strategy.** Foreign keys are never NULL (`-1` or an inferred member). Dimension text attributes use `'Unknown'`
 (set at the customer staging output, so the SCD1 change test compares like with like).
-**Measures stay NULL when unknown, never 0** — the one exception is `recognised_revenue_idr_amount`, which is defined as 0
-for statuses that do not earn revenue. Every imputed value has an `is_*_imputed` flag. Boolean NULL means unknown.
+**Measures stay NULL when unknown, never 0** — the one exception is `revenue_idr_amount`, which is defined as 0 for
+cancelled and no-show bookings. Every imputed value has an `is_*_imputed` flag. Boolean NULL means unknown.
 
 **The two questions:** `mart.rpt_monthly_revenue_by_hotel` (room, F&B and total revenue per hotel and month) and
 `mart.rpt_fnb_revenue_per_guest`. Room revenue is split across the nights of the stay; F&B per guest = all F&B revenue
@@ -126,7 +131,8 @@ One transaction per batch (`heyrcg incremental --batch 2024-04-01`):
    version it is a late file. SCD1 attributes are written only when the row is newer than what is stored.
 4. Inferred members for orphan customer ids.
 5. **`fact_bookings` MERGE** on `booking_id`: update only when the source is **newer** and its **content differs**;
-   insert new ids. A newer row with the same content only moves `source_updated_at` forward, so an older row that
+   insert new ids. The decision reads `meta.fact_bookings_load_state`. A newer row with the same content only moves the
+   stored `source_updated_at` forward, so an older row that
    arrives later cannot overwrite it. Each staged booking gets one planned outcome (inserted / updated / refreshed /
    skipped_stale / skipped_unchanged); the MERGE's own `RETURNING merge_action` is stored in `stg.merge_actions`, and a
    blocking check fails the batch if what the MERGE did differs from the plan.
@@ -166,7 +172,7 @@ from the brief's wording "only process rows newer than the watermark" on purpose
 | New city value | "Perth" (new customer) | stored as given (city is free text) |
 | Facts after a tier change | POS-011464 (CUST00001), POS-011447 (CUST00024), both on 03-30 | re-keyed to the new version (2 rows) |
 | Revenue rules differ between raw and delta | discount ignored in raw totals, included in new delta totals; resent BKG-00002 and BKG-00012 carry the raw value | per-row `is_discount_in_source_total`: raw → apply the discount; delta → trust the total, unless the booking is resent with the same total and discount (then the stored basis is kept) |
-| Cancelled booking whose source revenue is 0 | BKG-00002, BKG-00011 | `revenue_idr_amount` keeps the booking's net value; `recognised_revenue_idr_amount` = 0, so it adds nothing to reports |
+| Cancelled booking whose source revenue is 0 | BKG-00002, BKG-00011 | `booking_value_idr_amount` keeps the source value; `revenue_idr_amount` = 0, so it adds nothing to reports |
 
 ### Idempotency — run 1 vs run 2 of the same batch
 
@@ -301,7 +307,7 @@ Sources: [Snowflake micro-partitions & clustering](https://docs.snowflake.com/en
 ### 10.3 An AI assistant over the mart
 
 - **A semantic layer between the assistant and the tables.** Metrics are defined once ("room revenue" =
-  `recognised_revenue_idr_amount` by check-in month, "F&B per guest" = the view's rule). The assistant chooses metrics,
+  `revenue_idr_amount` split per night, "F&B per guest" = the view's rule). The assistant chooses metrics,
   dimensions and filters from that layer; it does not write free SQL against raw or staging tables. Every answer shows the
   metric definition it used and the data's freshness (the watermark).
 - **Each manager sees only their hotel, enforced in the warehouse, not in the prompt.** An entitlement table maps

@@ -29,7 +29,7 @@ WHERE
 
 INSERT INTO mart.dim_customer (
   customer_id, loyalty_tier, full_name, email, is_email_valid, phone, city, nationality,
-  valid_from, valid_to, is_current, version_no, is_inferred, source_updated_at, batch_id
+  valid_from, valid_to, is_current, version_no, is_inferred
 )
 WITH orphan_customer_ids AS (
   SELECT
@@ -60,9 +60,7 @@ SELECT
   CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP) AS valid_to,
   TRUE AS is_current,
   1 AS version_no,
-  TRUE AS is_inferred,
-  CAST(GETVARIABLE('first_valid_from') AS TIMESTAMP) AS source_updated_at,
-  GETVARIABLE('batch_id') AS batch_id
+  TRUE AS is_inferred
 FROM
   orphan_customer_ids AS OCI
 WHERE

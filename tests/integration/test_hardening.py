@@ -79,8 +79,9 @@ class TestBookingMergeHardening:
 
         # Assert
         row = initial_warehouse.execute(
-            "SELECT rate_per_night_amount, CAST(source_updated_at AS VARCHAR) FROM mart.fact_bookings "
-            "WHERE booking_id = 'BKG-40001'"
+            "SELECT FBK.rate_per_night_amount, CAST(LST.source_updated_at AS VARCHAR) FROM mart.fact_bookings AS FBK "
+            "INNER JOIN meta.fact_bookings_load_state AS LST ON LST.booking_id = FBK.booking_id "
+            "WHERE FBK.booking_id = 'BKG-40001'"
         ).fetchone()
         assert row == (100000, "2024-04-03 10:00:00")
 
@@ -337,7 +338,7 @@ class TestDiscountBasis:
         # Arrange
         raw_row = _read_raw_booking("BKG-00002")
         revenue_before = helpers.fetch_scalar(
-            initial_warehouse, "SELECT revenue_idr_amount FROM mart.fact_bookings WHERE booking_id = 'BKG-00002'"
+            initial_warehouse, "SELECT booking_value_idr_amount FROM mart.fact_bookings WHERE booking_id = 'BKG-00002'"
         )
 
         # Act
@@ -345,8 +346,9 @@ class TestDiscountBasis:
 
         # Assert
         row = initial_warehouse.execute(
-            "SELECT revenue_idr_amount, is_discount_in_source_total FROM mart.fact_bookings "
-            "WHERE booking_id = 'BKG-00002'"
+            "SELECT FBK.booking_value_idr_amount, LST.is_discount_in_source_total FROM mart.fact_bookings AS FBK "
+            "INNER JOIN meta.fact_bookings_load_state AS LST ON LST.booking_id = FBK.booking_id "
+            "WHERE FBK.booking_id = 'BKG-00002'"
         ).fetchone()
         assert revenue_before == Decimal("25364025.60")
         assert row == (Decimal("25364025.60"), False)
@@ -366,8 +368,9 @@ class TestDiscountBasis:
 
         # Assert
         row = initial_warehouse.execute(
-            "SELECT revenue_idr_amount, is_discount_in_source_total FROM mart.fact_bookings "
-            "WHERE booking_id = 'BKG-00002'"
+            "SELECT FBK.booking_value_idr_amount, LST.is_discount_in_source_total FROM mart.fact_bookings AS FBK "
+            "INNER JOIN meta.fact_bookings_load_state AS LST ON LST.booking_id = FBK.booking_id "
+            "WHERE FBK.booking_id = 'BKG-00002'"
         ).fetchone()
         assert row == (Decimal("23533632.00"), True)
 

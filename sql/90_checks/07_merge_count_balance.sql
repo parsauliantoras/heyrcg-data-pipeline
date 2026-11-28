@@ -1,11 +1,12 @@
 -- Every staged booking has exactly one planned outcome, and the MERGE did exactly what was planned:
--- INSERT actions = inserted; UPDATE actions = updated + refreshed; nothing else (from RETURNING merge_action).
+-- INSERT actions = inserted; UPDATE actions = updated; nothing else (from RETURNING merge_action).
+-- 'refreshed' changes only meta.fact_bookings_load_state, not the fact.
 WITH planned_counts AS (
   SELECT
     COUNT(*) AS num_outcomes,
     COUNT(DISTINCT MOU.booking_id) AS num_distinct_outcomes,
     COUNT(*) FILTER (WHERE MOU.merge_outcome = 'inserted') AS num_planned_inserts,
-    COUNT(*) FILTER (WHERE MOU.merge_outcome IN ('updated', 'refreshed')) AS num_planned_updates
+    COUNT(*) FILTER (WHERE MOU.merge_outcome = 'updated') AS num_planned_updates
   FROM
     stg.merge_outcome AS MOU
 ),

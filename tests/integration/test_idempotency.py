@@ -174,14 +174,16 @@ def _fetch_business_state(connection):
     ).fetchall()
     booking_rows = connection.execute(
         "SELECT FBK.booking_id, DCU.customer_id, CAST(DCU.valid_from AS VARCHAR), DHO.hotel_id, FBK.booking_status, "
-        "FBK.num_nights, FBK.revenue_idr_amount, FBK.recognised_revenue_idr_amount, FBK.row_hash "
+        "FBK.num_nights, FBK.booking_value_idr_amount, FBK.revenue_idr_amount, LST.row_hash "
         "FROM mart.fact_bookings AS FBK "
+        "INNER JOIN meta.fact_bookings_load_state AS LST ON LST.booking_id = FBK.booking_id "
         "INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FBK.customer_sk "
         "INNER JOIN mart.dim_hotel AS DHO ON DHO.hotel_sk = FBK.hotel_sk ORDER BY FBK.booking_id"
     ).fetchall()
     pos_rows = connection.execute(
-        "SELECT FPT.pos_transaction_id, DCU.customer_id, CAST(DCU.valid_from AS VARCHAR), FPT.row_hash "
+        "SELECT FPT.pos_transaction_id, DCU.customer_id, CAST(DCU.valid_from AS VARCHAR), PLS.row_hash "
         "FROM mart.fact_pos_transactions AS FPT "
+        "INNER JOIN meta.fact_pos_load_state AS PLS ON PLS.pos_transaction_id = FPT.pos_transaction_id "
         "INNER JOIN mart.dim_customer AS DCU ON DCU.customer_sk = FPT.customer_sk ORDER BY FPT.pos_transaction_id"
     ).fetchall()
     business_state = {"customers": customer_rows, "bookings": booking_rows, "pos": pos_rows}

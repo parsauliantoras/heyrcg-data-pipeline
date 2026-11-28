@@ -1,5 +1,6 @@
 -- stg.fact_bookings_source: the single definition of a fact_bookings row, used by the initial build
--- (07_fact_bookings_initial.sql) and the incremental MERGE (sql/40_incremental).
+-- (07_fact_bookings_initial.sql) and the incremental MERGE (sql/40_incremental). It carries the business columns
+-- for mart.fact_bookings plus the pipeline-control columns for meta.fact_bookings_load_state.
 -- customer_sk = the customer version valid at booking created_at (docs/specs §6).
 
 CREATE OR REPLACE VIEW stg.fact_bookings_source AS
@@ -14,8 +15,6 @@ SELECT
 
   -- Temporal
   STB.booking_created_at,
-  COALESCE(STB.booking_created_at, CAST(STB.check_in_date AS TIMESTAMP)) AS booking_as_of_at,
-  STB.source_updated_at,
 
   -- Booking Attributes
   STB.room_type,
@@ -29,26 +28,26 @@ SELECT
   STB.num_nights,
   STB.rate_per_night_amount,
   STB.discount_percentage,
-  STB.source_revenue_idr_amount,
+  STB.booking_value_idr_amount,
   STB.revenue_idr_amount,
-  STB.recognised_revenue_idr_amount,
 
-  -- Flags
-  STB.is_discount_in_source_total,
+  -- Data-Quality Flags
   STB.is_revenue_imputed,
   STB.is_checkout_repaired,
 
-  -- Change Detection (business columns only; surrogate keys are re-keyed separately).
+  -- Pipeline Control (stored in meta.fact_bookings_load_state, not in the mart)
+  COALESCE(STB.booking_created_at, CAST(STB.check_in_date AS TIMESTAMP)) AS booking_as_of_at,
+  STB.source_updated_at,
   -- ROW(...) keeps each value in its position, NULLs included, so moving a value between columns is a change.
   MD5(CAST(ROW(
     STB.customer_id, STB.hotel_id, STB.check_in_date, STB.check_out_date, STB.booking_created_at,
     STB.room_type, STB.channel, STB.booking_source, STB.booking_status, STB.currency_code,
     STB.is_loyalty_member, STB.num_nights, STB.rate_per_night_amount, STB.discount_percentage,
-    STB.source_revenue_idr_amount, STB.is_discount_in_source_total, STB.revenue_idr_amount,
-    STB.recognised_revenue_idr_amount
+    STB.source_revenue_idr_amount, STB.is_discount_in_source_total, STB.booking_value_idr_amount,
+    STB.revenue_idr_amount
   ) AS VARCHAR)) AS row_hash,
-
-  -- Lineage
+  STB.source_revenue_idr_amount,
+  STB.is_discount_in_source_total,
   STB.batch_id
 FROM
   stg.bookings AS STB

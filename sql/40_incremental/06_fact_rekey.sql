@@ -10,10 +10,13 @@ SELECT
     FROM
       mart.fact_bookings AS FBK
     INNER JOIN
+      meta.fact_bookings_load_state AS LST
+      ON LST.booking_id = FBK.booking_id
+    INNER JOIN
       stg.customer_rekey_window AS CRW
       ON FBK.customer_sk = CRW.old_customer_sk
-      AND FBK.booking_as_of_at >= CRW.window_from
-      AND FBK.booking_as_of_at < CRW.window_to
+      AND LST.booking_as_of_at >= CRW.window_from
+      AND LST.booking_as_of_at < CRW.window_to
   )
   + (
     SELECT
@@ -36,10 +39,13 @@ SET
   updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   stg.customer_rekey_window AS CRW
+INNER JOIN
+  meta.fact_bookings_load_state AS LST
+  ON LST.booking_as_of_at >= CRW.window_from
+  AND LST.booking_as_of_at < CRW.window_to
 WHERE
-  FBK.customer_sk = CRW.old_customer_sk
-  AND FBK.booking_as_of_at >= CRW.window_from
-  AND FBK.booking_as_of_at < CRW.window_to;
+  LST.booking_id = FBK.booking_id
+  AND FBK.customer_sk = CRW.old_customer_sk;
 
 UPDATE mart.fact_pos_transactions AS FPT
 SET

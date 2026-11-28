@@ -5,7 +5,7 @@ WITH room_revenue_by_check_in AS (
   SELECT
     DCI.month_start_date,
     FBK.hotel_sk,
-    CAST(SUM(FBK.recognised_revenue_idr_amount) AS DECIMAL(18, 2)) AS room_revenue_idr_amount
+    CAST(SUM(FBK.revenue_idr_amount) AS DECIMAL(18, 2)) AS room_revenue_idr_amount
   FROM
     mart.fact_bookings AS FBK
   INNER JOIN
@@ -22,7 +22,7 @@ room_revenue_by_stay_night AS (
   SELECT
     CAST(DATE_TRUNC('month', NGT.stay_night) AS DATE) AS month_start_date,
     FBK.hotel_sk,
-    CAST(SUM(FBK.recognised_revenue_idr_amount / FBK.num_nights) AS DECIMAL(18, 2)) AS room_revenue_idr_amount
+    CAST(SUM(FBK.revenue_idr_amount / FBK.num_nights) AS DECIMAL(18, 2)) AS room_revenue_idr_amount
   FROM
     mart.fact_bookings AS FBK
   INNER JOIN

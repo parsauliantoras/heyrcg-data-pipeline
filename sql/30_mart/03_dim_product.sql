@@ -6,20 +6,18 @@ CREATE OR REPLACE TABLE mart.dim_product (
   product_id VARCHAR NOT NULL UNIQUE,
   product_name VARCHAR NOT NULL,
   category VARCHAR NOT NULL,
-  batch_id VARCHAR NOT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP(),
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP()
 );
 
-INSERT INTO mart.dim_product (product_sk, product_id, product_name, category, batch_id)
-VALUES (-1, 'unknown', 'Unknown', 'Unknown', GETVARIABLE('batch_id'));
+INSERT INTO mart.dim_product (product_sk, product_id, product_name, category)
+VALUES (-1, 'unknown', 'Unknown', 'Unknown');
 
-INSERT INTO mart.dim_product (product_id, product_name, category, batch_id)
+INSERT INTO mart.dim_product (product_id, product_name, category)
 SELECT
   SPM.product_id,
   MIN(SPM.product_name) AS product_name,
-  MIN(SPM.category) AS category,
-  GETVARIABLE('batch_id') AS batch_id
+  MIN(SPM.category) AS category
 FROM
   stg.seed_product_map AS SPM
 GROUP BY

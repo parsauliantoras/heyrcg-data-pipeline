@@ -43,8 +43,6 @@ SET
   nationality = STC.nationality,
   joined_date = STC.joined_date,
   is_inferred = FALSE,
-  source_updated_at = SEV.event_at,
-  batch_id = GETVARIABLE('batch_id'),
   updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   stg.scd2_events AS SEV
@@ -59,7 +57,7 @@ WHERE
 -- New customer: version 1 from first_valid_from with the first event's tier.
 INSERT INTO mart.dim_customer (
   customer_id, loyalty_tier, full_name, email, is_email_valid, phone, city, nationality, joined_date,
-  valid_from, valid_to, is_current, version_no, is_inferred, source_updated_at, batch_id
+  valid_from, valid_to, is_current, version_no, is_inferred
 )
 SELECT
   SEV.customer_id,
@@ -75,9 +73,7 @@ SELECT
   CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP) AS valid_to,
   TRUE AS is_current,
   1 AS version_no,
-  FALSE AS is_inferred,
-  SEV.event_at AS source_updated_at,
-  GETVARIABLE('batch_id') AS batch_id
+  FALSE AS is_inferred
 FROM
   stg.scd2_events AS SEV
 LEFT JOIN
@@ -251,7 +247,7 @@ WHERE
 -- Insert the new versions, copying SCD1 attributes from the covering version.
 INSERT INTO mart.dim_customer (
   customer_sk, customer_id, loyalty_tier, full_name, email, is_email_valid, phone, city, nationality, joined_date,
-  valid_from, valid_to, is_current, version_no, is_inferred, source_updated_at, batch_id
+  valid_from, valid_to, is_current, version_no, is_inferred
 )
 SELECT
   SPV.new_customer_sk,
@@ -268,9 +264,7 @@ SELECT
   SPV.new_valid_to AS valid_to,
   SPV.new_valid_to = CAST(GETVARIABLE('open_valid_to') AS TIMESTAMP) AS is_current,
   0 AS version_no,
-  FALSE AS is_inferred,
-  SPV.event_at AS source_updated_at,
-  GETVARIABLE('batch_id') AS batch_id
+  FALSE AS is_inferred
 FROM
   stg.scd2_planned_versions AS SPV
 INNER JOIN
@@ -279,8 +273,27 @@ INNER JOIN
 WHERE
   NOT SPV.is_extending_next;
 
--- SCD1: when the batch's latest row for a customer is newer than anything stored, write its attributes
--- to every version (a late file never writes older phone or email over newer values).
+-- New and inferred customers got their attributes from this batch above: record their SCD1 source time.
+INSERT OR REPLACE INTO meta.customer_load_state (
+  customer_id,
+  scd1_source_updated_at,
+  batch_id
+)
+SELECT
+  STC.customer_id,
+  STC.source_updated_at,
+  STC.batch_id
+FROM
+  stg.customers AS STC
+INNER JOIN
+  stg.scd2_events AS SEV
+  ON SEV.customer_id = STC.customer_id
+  AND SEV.event_seq = 1
+WHERE
+  SEV.customer_state IN ('new', 'inferred');
+
+-- SCD1: when the batch's latest row for a customer is newer than the stored attributes' source time
+-- (meta.customer_load_state), write its attributes to every version; a late file never writes older values.
 CREATE OR REPLACE TABLE stg.scd1_changes AS
 SELECT
   STC.customer_id,
@@ -297,16 +310,11 @@ INNER JOIN
   mart.dim_customer AS CUR
   ON CUR.customer_id = STC.customer_id
   AND CUR.is_current
+LEFT JOIN
+  meta.customer_load_state AS CLS
+  ON CLS.customer_id = STC.customer_id
 WHERE
-  STC.source_updated_at > (
-    SELECT
-      MAX(DCU.source_updated_at)
-    FROM
-      mart.dim_customer AS DCU
-    WHERE
-      DCU.customer_id = STC.customer_id
-      AND DCU.batch_id <> GETVARIABLE('batch_id')
-  );
+  STC.source_updated_at > COALESCE(CLS.scd1_source_updated_at, CAST(GETVARIABLE('first_valid_from') AS TIMESTAMP));
 
 UPDATE mart.dim_customer AS DCU
 SET
@@ -317,7 +325,6 @@ SET
   city = STC.city,
   nationality = STC.nationality,
   joined_date = STC.joined_date,
-  source_updated_at = GREATEST(DCU.source_updated_at, STC.source_updated_at),
   updated_at = CURRENT_LOCALTIMESTAMP()
 FROM
   stg.customers AS STC
@@ -327,6 +334,18 @@ INNER JOIN
 WHERE
   DCU.customer_id = STC.customer_id
   AND SCC.is_attribute_changed;
+
+INSERT OR REPLACE INTO meta.customer_load_state (
+  customer_id,
+  scd1_source_updated_at,
+  batch_id
+)
+SELECT
+  SCC.customer_id,
+  SCC.source_updated_at,
+  GETVARIABLE('batch_id') AS batch_id
+FROM
+  stg.scd1_changes AS SCC;
 
 -- Renumber versions and recompute is_current for customers touched by this batch.
 UPDATE mart.dim_customer AS DCU

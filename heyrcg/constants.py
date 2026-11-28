@@ -25,7 +25,9 @@ DERIVED_META_TABLES = (
     "meta.dq_issue",
     "meta.report_snapshot",
     "meta.batch_reconciliation",
-    "meta.booking_revenue_basis",
+    "meta.fact_bookings_load_state",
+    "meta.fact_pos_load_state",
+    "meta.customer_load_state",
 )
 
 INITIAL_BATCH_ID = "initial"
@@ -43,7 +45,7 @@ INCREMENTAL_SQL_FILES_BEFORE_MERGE = (
 )
 BOOKINGS_MERGE_SQL_FILE = "40_incremental/04_fact_bookings_merge.sql"
 INCREMENTAL_SQL_FILES_AFTER_MERGE = (
-    "40_incremental/04b_booking_revenue_basis.sql",
+    "40_incremental/04b_fact_bookings_load_state.sql",
     "40_incremental/05_fact_pos_merge.sql",
     "40_incremental/06_fact_rekey.sql",
 )

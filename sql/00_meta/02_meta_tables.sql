@@ -63,13 +63,32 @@ CREATE TABLE IF NOT EXISTS meta.batch_reconciliation (
   PRIMARY KEY (batch_id, source_table)
 );
 
--- Stored source total, discount and discount basis per booking, read by staging to decide whether a resent
--- source total already includes its discount (the per-row rule in sql/20_staging/01_stg_bookings.sql).
-CREATE TABLE IF NOT EXISTS meta.booking_revenue_basis (
+-- Pipeline-control columns live here, not in the stakeholder-facing mart (one row per business key).
+-- fact_bookings: change detection (row_hash, source_updated_at), SCD2 re-key date, and the stored source total,
+-- discount and discount basis that staging reads for the per-row discount rule (ADR-0005).
+CREATE TABLE IF NOT EXISTS meta.fact_bookings_load_state (
   booking_id VARCHAR PRIMARY KEY,
+  booking_as_of_at TIMESTAMP,
+  source_updated_at TIMESTAMP NOT NULL,
+  row_hash VARCHAR NOT NULL,
   source_revenue_idr_amount DECIMAL(18, 2),
   discount_percentage DECIMAL(9, 4),
   is_discount_in_source_total BOOLEAN,
+  batch_id VARCHAR NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
+);
+
+CREATE TABLE IF NOT EXISTS meta.fact_pos_load_state (
+  pos_transaction_id VARCHAR PRIMARY KEY,
+  row_hash VARCHAR NOT NULL,
+  batch_id VARCHAR NOT NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
+);
+
+-- dim_customer SCD1 guard: the source time of the attributes currently stored for each customer.
+CREATE TABLE IF NOT EXISTS meta.customer_load_state (
+  customer_id VARCHAR PRIMARY KEY,
+  scd1_source_updated_at TIMESTAMP NOT NULL,
   batch_id VARCHAR NOT NULL,
   updated_at TIMESTAMP NOT NULL DEFAULT current_localtimestamp()
 );

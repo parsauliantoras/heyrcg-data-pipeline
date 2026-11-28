@@ -165,7 +165,7 @@ Value mappings are seed CSVs; an unmapped spelling → `unknown` + `dq_issue`.
   - `revenue_idr_amount` = source value; when null, filled per
     `config.revenue_fill_basis` (default `gross`, the raw method),
     `is_revenue_imputed = TRUE`. Never imputed for cancelled / no_show.
-  - `recognised_revenue_idr_amount` = `revenue_idr_amount` if status ∈
+  - (superseded, see §6.1) `recognised_revenue_idr_amount` = `revenue_idr_amount` if status ∈
     `config.revenue_statuses` (default `confirmed, checked_in, checked_out`), else 0.
 - Unparsable `nights` or amount → NULL + `flagged`.
 - 2 suspected duplicate bookings (same customer/hotel/dates, different ids:
@@ -250,6 +250,17 @@ and failed the report snapshot (final review). `-1` = unknown.
 `transaction_date_key`, `product_sk`, outlet_name, payment_method, quantity,
 unit_price_amount, total_amount_idr, `is_after_extract`, `row_hash`, `batch_id`,
 audit. Physically ordered by transaction date.
+
+### 6.1 Stakeholder-facing mart (owner decision, 2026-11-29)
+The mart holds only keys, business columns, data-quality flags and `created_at` / `updated_at`, each with a
+`COMMENT ON COLUMN` description. Source values stay in `raw` / `stg`. Pipeline-control columns move to sidecar tables:
+`meta.fact_bookings_load_state` (`booking_as_of_at`, `source_updated_at`, `row_hash`, stored source total, discount,
+`is_discount_in_source_total`, `batch_id`), `meta.fact_pos_load_state` (`row_hash`, `batch_id`) and
+`meta.customer_load_state` (`scd1_source_updated_at`, the SCD1 guard). `batch_id` is dropped from the dimensions.
+Revenue columns in `fact_bookings`: `booking_value_idr_amount` (after discount, cancelled included) and
+`revenue_idr_amount` (final: booking value for revenue statuses, 0 for cancelled / no-show). Earlier mentions of
+`row_hash`, `source_updated_at`, `batch_id` or `recognised_revenue_idr_amount` on mart tables in §6–§7 refer to these
+homes now.
 
 ### Null strategy
 - Foreign keys never NULL: `-1` (unknown) or an inferred member.

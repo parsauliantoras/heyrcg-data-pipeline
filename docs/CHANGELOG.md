@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-11-29
+- Mart made stakeholder-facing: business columns + DQ flags + audit only, column comments; pipeline-control columns moved to `meta.fact_bookings_load_state` / `meta.fact_pos_load_state` / `meta.customer_load_state`; revenue columns renamed to `booking_value_idr_amount` and `revenue_idr_amount` (spec §6.1).
+
 ## 2026-11-28
 - Removed `scripts/load_raw_mysql.py` (local MySQL browse helper, not part of the pipeline; DBeaver opens the DuckDB file directly).
 - Revenue now from source totals after discount, per-row `is_discount_in_source_total`, no inferred FX; FX seed removed; 38 non-IDR missing totals flagged `revenue_missing_no_fx` (1f4ddca, [ADR-0005](adr/0005-revenue-from-source-totals-no-inferred-fx.md)).

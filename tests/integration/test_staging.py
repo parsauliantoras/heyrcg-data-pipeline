@@ -12,7 +12,7 @@ Test Classes and Methods:
         - test_stg_bookings_checkout_repaired:          122 check-outs repaired from nights
         - test_stg_bookings_raw_discount_applied:       Raw totals lack the discount: revenue = total x (1 - discount)
         - test_stg_bookings_missing_total_without_fx:   71 IDR blanks computed; 38 non-IDR blanks NULL + flagged
-        - test_stg_bookings_recognised_revenue:         Recognised revenue 0 for non-revenue statuses
+        - test_stg_bookings_revenue_zero_for_cancelled: Revenue 0 for cancelled / no-show; booking value kept
         - test_stg_bookings_possible_duplicates_flagged: Known duplicate pairs flagged
     TestStagingBookingsDelta:
         - test_delta_dedup:                             57 rows, 3 deduplicated, BKG-00002 cancelled
@@ -64,9 +64,9 @@ class TestStagingBookingsInitial:
         # Act
         row = staged_initial.execute(
             "SELECT COUNT(*) FILTER (WHERE is_discount_in_source_total), "
-            "COUNT(*) FILTER (WHERE revenue_idr_amount <> ROUND(source_revenue_idr_amount "
+            "COUNT(*) FILTER (WHERE booking_value_idr_amount <> ROUND(source_revenue_idr_amount "
             "* (1 - COALESCE(discount_percentage, 0)), 2)), "
-            "COUNT(*) FILTER (WHERE revenue_idr_amount < source_revenue_idr_amount) "
+            "COUNT(*) FILTER (WHERE booking_value_idr_amount < source_revenue_idr_amount) "
             "FROM stg.bookings WHERE source_revenue_idr_amount IS NOT NULL"
         ).fetchone()
 
@@ -90,7 +90,7 @@ class TestStagingBookingsInitial:
             staged_initial,
             "SELECT COUNT(*) FROM stg.bookings WHERE source_revenue_idr_amount IS NULL "
             "AND (booking_status IN ('cancelled', 'no_show') OR currency_code <> 'IDR') "
-            "AND revenue_idr_amount IS NOT NULL",
+            "AND booking_value_idr_amount IS NOT NULL",
         )
 
         # Assert
@@ -98,12 +98,12 @@ class TestStagingBookingsInitial:
         assert num_missing == 38
         assert num_invented == 0
 
-    def test_stg_bookings_recognised_revenue(self, staged_initial):
+    def test_stg_bookings_revenue_zero_for_cancelled(self, staged_initial):
         # Act
         num_nonzero = helpers.fetch_scalar(
             staged_initial,
             "SELECT COUNT(*) FROM stg.bookings "
-            "WHERE booking_status IN ('cancelled', 'no_show') AND recognised_revenue_idr_amount <> 0",
+            "WHERE booking_status IN ('cancelled', 'no_show') AND revenue_idr_amount <> 0",
         )
 
         # Assert
@@ -135,7 +135,7 @@ class TestStagingBookingsDelta:
     def test_delta_new_bookings_trust_source_total(self, staged_delta):
         # Act
         row = staged_delta.execute(
-            "SELECT is_discount_in_source_total, source_revenue_idr_amount, revenue_idr_amount "
+            "SELECT is_discount_in_source_total, source_revenue_idr_amount, booking_value_idr_amount "
             "FROM stg.bookings WHERE booking_id = 'BKG-10015'"
         ).fetchone()
 

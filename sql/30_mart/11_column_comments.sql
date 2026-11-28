@@ -1,0 +1,84 @@
+-- Column descriptions for every mart table, so stakeholders see each column's meaning (e.g. in DBeaver).
+
+COMMENT ON COLUMN mart.dim_date.date_key IS 'Date key YYYYMMDD; -1 = unknown date';
+COMMENT ON COLUMN mart.dim_date.calendar_date IS 'Calendar date';
+COMMENT ON COLUMN mart.dim_date.year_no IS 'Year';
+COMMENT ON COLUMN mart.dim_date.quarter_no IS 'Quarter (1-4)';
+COMMENT ON COLUMN mart.dim_date.month_no IS 'Month (1-12)';
+COMMENT ON COLUMN mart.dim_date.month_name IS 'Month name';
+COMMENT ON COLUMN mart.dim_date.month_start_date IS 'First day of the month (use to group by month)';
+COMMENT ON COLUMN mart.dim_date.day_of_month IS 'Day of the month';
+COMMENT ON COLUMN mart.dim_date.day_of_week_no IS 'ISO day of week (1 = Monday)';
+COMMENT ON COLUMN mart.dim_date.day_name IS 'Day name';
+COMMENT ON COLUMN mart.dim_date.is_weekend IS 'Saturday or Sunday';
+COMMENT ON COLUMN mart.dim_date.created_at IS 'When the row was created in the warehouse';
+COMMENT ON COLUMN mart.dim_date.updated_at IS 'When the row last changed in the warehouse';
+
+COMMENT ON COLUMN mart.dim_hotel.hotel_sk IS 'Hotel surrogate key; -1 = unknown hotel';
+COMMENT ON COLUMN mart.dim_hotel.hotel_id IS 'Hotel business key (slug of the hotel name)';
+COMMENT ON COLUMN mart.dim_hotel.hotel_name IS 'Hotel name';
+COMMENT ON COLUMN mart.dim_hotel.created_at IS 'When the row was created in the warehouse';
+COMMENT ON COLUMN mart.dim_hotel.updated_at IS 'When the row last changed in the warehouse';
+
+COMMENT ON COLUMN mart.dim_product.product_sk IS 'Product surrogate key; -1 = unknown product';
+COMMENT ON COLUMN mart.dim_product.product_id IS 'Product business key';
+COMMENT ON COLUMN mart.dim_product.product_name IS 'Product name (spellings unified)';
+COMMENT ON COLUMN mart.dim_product.category IS 'Food, Beverage or Dessert';
+COMMENT ON COLUMN mart.dim_product.created_at IS 'When the row was created in the warehouse';
+COMMENT ON COLUMN mart.dim_product.updated_at IS 'When the row last changed in the warehouse';
+
+COMMENT ON COLUMN mart.dim_customer.customer_sk IS 'Customer version surrogate key; -1 = no customer';
+COMMENT ON COLUMN mart.dim_customer.customer_id IS 'Customer business key (one per person, several versions)';
+COMMENT ON COLUMN mart.dim_customer.loyalty_tier IS 'Loyalty tier of this version: Bronze, Silver, Gold, Platinum or Unknown (history kept, SCD2)';
+COMMENT ON COLUMN mart.dim_customer.full_name IS 'Customer name (latest value on every version, SCD1)';
+COMMENT ON COLUMN mart.dim_customer.email IS 'Email, lower case (latest value, SCD1); ''Unknown'' when missing';
+COMMENT ON COLUMN mart.dim_customer.is_email_valid IS 'Email passes a basic format check';
+COMMENT ON COLUMN mart.dim_customer.phone IS 'Phone (latest value, SCD1); ''Unknown'' when missing';
+COMMENT ON COLUMN mart.dim_customer.city IS 'City (latest value, SCD1)';
+COMMENT ON COLUMN mart.dim_customer.nationality IS 'Nationality (latest value, SCD1)';
+COMMENT ON COLUMN mart.dim_customer.joined_date IS 'Date the customer joined the loyalty programme';
+COMMENT ON COLUMN mart.dim_customer.valid_from IS 'This version is valid from this time (first version: 1900-01-01)';
+COMMENT ON COLUMN mart.dim_customer.valid_to IS 'This version is valid until this time, exclusive (current: 9999-12-31)';
+COMMENT ON COLUMN mart.dim_customer.is_current IS 'TRUE for the customer''s current version';
+COMMENT ON COLUMN mart.dim_customer.version_no IS 'Version number, 1 = oldest';
+COMMENT ON COLUMN mart.dim_customer.is_inferred IS 'Placeholder for a customer id seen in a booking but missing from the customer files';
+COMMENT ON COLUMN mart.dim_customer.created_at IS 'When the row was created in the warehouse';
+COMMENT ON COLUMN mart.dim_customer.updated_at IS 'When the row last changed in the warehouse';
+
+COMMENT ON COLUMN mart.fact_bookings.booking_id IS 'Booking business key (one row per booking)';
+COMMENT ON COLUMN mart.fact_bookings.customer_sk IS 'Customer version valid when the booking was made';
+COMMENT ON COLUMN mart.fact_bookings.hotel_sk IS 'Hotel';
+COMMENT ON COLUMN mart.fact_bookings.check_in_date_key IS 'Check-in date';
+COMMENT ON COLUMN mart.fact_bookings.check_out_date_key IS 'Check-out date (repaired to check-in + nights when the source had it before check-in)';
+COMMENT ON COLUMN mart.fact_bookings.created_date_key IS 'Date the booking was made';
+COMMENT ON COLUMN mart.fact_bookings.booking_created_at IS 'Time the booking was made';
+COMMENT ON COLUMN mart.fact_bookings.room_type IS 'Room type';
+COMMENT ON COLUMN mart.fact_bookings.channel IS 'Sales channel';
+COMMENT ON COLUMN mart.fact_bookings.booking_source IS 'Booking source (OTA name, Direct, ...)';
+COMMENT ON COLUMN mart.fact_bookings.booking_status IS 'confirmed, checked_in, checked_out, cancelled or no_show';
+COMMENT ON COLUMN mart.fact_bookings.currency_code IS 'Currency of the nightly rate';
+COMMENT ON COLUMN mart.fact_bookings.is_loyalty_member IS 'Loyalty flag sent with the booking';
+COMMENT ON COLUMN mart.fact_bookings.num_nights IS 'Number of nights';
+COMMENT ON COLUMN mart.fact_bookings.rate_per_night_amount IS 'Nightly rate in the booking currency (currency_code)';
+COMMENT ON COLUMN mart.fact_bookings.discount_percentage IS 'Discount given, as a fraction (0.10 = 10%)';
+COMMENT ON COLUMN mart.fact_bookings.booking_value_idr_amount IS 'Value of the booking in IDR after discount, also for cancelled and no-show bookings';
+COMMENT ON COLUMN mart.fact_bookings.revenue_idr_amount IS 'Room revenue in IDR: the booking value for confirmed, checked-in and checked-out bookings; 0 for cancelled and no-show. Use this for revenue reports';
+COMMENT ON COLUMN mart.fact_bookings.is_revenue_imputed IS 'The source had no total; the value was computed from rate x nights (IDR bookings only)';
+COMMENT ON COLUMN mart.fact_bookings.is_checkout_repaired IS 'The source check-out date was before check-in and was repaired';
+COMMENT ON COLUMN mart.fact_bookings.created_at IS 'When the row was created in the warehouse';
+COMMENT ON COLUMN mart.fact_bookings.updated_at IS 'When the row last changed in the warehouse';
+
+COMMENT ON COLUMN mart.fact_pos_transactions.pos_transaction_id IS 'POS line business key (one row per line item)';
+COMMENT ON COLUMN mart.fact_pos_transactions.customer_sk IS 'Customer version valid on the transaction date; -1 = no customer';
+COMMENT ON COLUMN mart.fact_pos_transactions.hotel_sk IS 'Hotel';
+COMMENT ON COLUMN mart.fact_pos_transactions.transaction_date_key IS 'Transaction date';
+COMMENT ON COLUMN mart.fact_pos_transactions.product_sk IS 'Product';
+COMMENT ON COLUMN mart.fact_pos_transactions.outlet_name IS 'Outlet (restaurant or bar)';
+COMMENT ON COLUMN mart.fact_pos_transactions.payment_method IS 'Cash, Credit Card, GoPay, OVO or Dana';
+COMMENT ON COLUMN mart.fact_pos_transactions.quantity IS 'Quantity';
+COMMENT ON COLUMN mart.fact_pos_transactions.unit_price_amount IS 'Unit price in IDR';
+COMMENT ON COLUMN mart.fact_pos_transactions.total_amount_idr IS 'Line total in IDR';
+COMMENT ON COLUMN mart.fact_pos_transactions.is_after_extract IS 'Dated on or after the 28 Mar 2024 extract (kept and counted)';
+COMMENT ON COLUMN mart.fact_pos_transactions.is_unit_price_imputed IS 'The source had no unit price; computed as total / quantity';
+COMMENT ON COLUMN mart.fact_pos_transactions.created_at IS 'When the row was created in the warehouse';
+COMMENT ON COLUMN mart.fact_pos_transactions.updated_at IS 'When the row last changed in the warehouse';

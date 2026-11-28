@@ -1,4 +1,5 @@
--- fact_pos_transactions initial build, physically ordered by transaction date.
+-- fact_pos_transactions initial build, physically ordered by transaction date. Business columns only;
+-- pipeline-control columns go to meta.fact_pos_load_state.
 
 CREATE OR REPLACE TABLE mart.fact_pos_transactions AS
 SELECT
@@ -14,8 +15,6 @@ SELECT
   FPS.total_amount_idr,
   FPS.is_after_extract,
   FPS.is_unit_price_imputed,
-  FPS.row_hash,
-  FPS.batch_id,
   CURRENT_LOCALTIMESTAMP() AS created_at,
   CURRENT_LOCALTIMESTAMP() AS updated_at
 FROM
@@ -24,3 +23,15 @@ ORDER BY
   FPS.transaction_date_key;
 
 ALTER TABLE mart.fact_pos_transactions ADD PRIMARY KEY (pos_transaction_id);
+
+INSERT OR REPLACE INTO meta.fact_pos_load_state (
+  pos_transaction_id,
+  row_hash,
+  batch_id
+)
+SELECT
+  FPS.pos_transaction_id,
+  FPS.row_hash,
+  FPS.batch_id
+FROM
+  stg.fact_pos_source AS FPS;

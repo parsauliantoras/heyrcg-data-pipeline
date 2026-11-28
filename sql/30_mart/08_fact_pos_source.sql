@@ -23,7 +23,7 @@ SELECT
   STP.is_after_extract,
   STP.is_unit_price_imputed,
 
-  -- Change Detection
+  -- Pipeline Control (stored in meta.fact_pos_load_state, not in the mart)
   MD5(CAST(ROW(
     STP.customer_id, STP.hotel_id, STP.transaction_date, STP.product_id, STP.outlet_name,
     STP.payment_method, STP.quantity, STP.unit_price_amount, STP.total_amount_idr

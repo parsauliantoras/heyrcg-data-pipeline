@@ -113,7 +113,7 @@ bookings_with_discount_basis AS (
   FROM
     bookings_latest_version AS BLV
   LEFT JOIN
-    meta.booking_revenue_basis AS PRV
+    meta.fact_bookings_load_state AS PRV
     ON PRV.booking_id = BLV.booking_id
 ),
 
@@ -134,7 +134,7 @@ bookings_with_filled_revenue AS (
         THEN ROUND(BDB.rate_per_night_amount * BDB.num_nights, 2)
       WHEN BDB.currency_code = 'IDR'
         THEN ROUND(BDB.rate_per_night_amount * BDB.num_nights * (1 - COALESCE(BDB.discount_percentage, 0)), 2)
-    END AS revenue_idr_amount
+    END AS booking_value_idr_amount
   FROM
     bookings_with_discount_basis AS BDB
 )
@@ -166,15 +166,16 @@ SELECT
   BFR.rate_per_night_amount,
   BFR.discount_percentage,
   BFR.source_revenue_idr_amount,
-  BFR.revenue_idr_amount,
+  BFR.booking_value_idr_amount,
+  -- Final revenue: the booking value for revenue statuses, 0 for cancelled / no-show (hiring team).
   CASE
-    WHEN LIST_CONTAINS(GETVARIABLE('revenue_statuses'), BFR.booking_status) THEN BFR.revenue_idr_amount
+    WHEN LIST_CONTAINS(GETVARIABLE('revenue_statuses'), BFR.booking_status) THEN BFR.booking_value_idr_amount
     ELSE 0
-  END AS recognised_revenue_idr_amount,
+  END AS revenue_idr_amount,
 
   -- Flags
   BFR.is_discount_in_source_total,
-  BFR.source_revenue_idr_amount IS NULL AND BFR.revenue_idr_amount IS NOT NULL AS is_revenue_imputed,
+  BFR.source_revenue_idr_amount IS NULL AND BFR.booking_value_idr_amount IS NOT NULL AS is_revenue_imputed,
   BFR.is_checkout_repaired,
 
   -- Lineage
@@ -249,7 +250,7 @@ SELECT
 FROM
   stg.bookings AS STB
 WHERE
-  STB.revenue_idr_amount IS NULL
+  STB.booking_value_idr_amount IS NULL
   AND STB.source_revenue_idr_amount IS NULL
   AND STB.booking_status NOT IN ('cancelled', 'no_show')
 UNION ALL

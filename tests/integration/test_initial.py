@@ -13,6 +13,9 @@ Test Classes and Methods:
         - test_initial_has_no_orphans:          No orphan_customer_id issues and no inferred members
         - test_fact_bookings_customer_asof:     Each fact customer_sk points at the same customer_id
         - test_dq_issue_counts_by_rule:         Key staging rules logged with their exact counts
+    TestMartIsStakeholderReady:
+        - test_mart_tables_hold_only_business_columns: no lineage or pipeline-control columns in the mart
+        - test_every_mart_column_has_a_comment:        DBeaver shows a description for each column
     TestChecks:
         - test_check_detects_violation:         Each check fails on a planted violation
     TestReportViews:
@@ -109,15 +112,117 @@ class TestRunInitial:
         assert rule_counts["pos_deduplicated"] == 340
 
 
+class TestMartIsStakeholderReady:
+    @pytest.mark.parametrize(
+        ("table_name", "expected_columns"),
+        [
+            (
+                "fact_bookings",
+                [
+                    "booking_id",
+                    "customer_sk",
+                    "hotel_sk",
+                    "check_in_date_key",
+                    "check_out_date_key",
+                    "created_date_key",
+                    "booking_created_at",
+                    "room_type",
+                    "channel",
+                    "booking_source",
+                    "booking_status",
+                    "currency_code",
+                    "is_loyalty_member",
+                    "num_nights",
+                    "rate_per_night_amount",
+                    "discount_percentage",
+                    "booking_value_idr_amount",
+                    "revenue_idr_amount",
+                    "is_revenue_imputed",
+                    "is_checkout_repaired",
+                    "created_at",
+                    "updated_at",
+                ],
+            ),
+            (
+                "fact_pos_transactions",
+                [
+                    "pos_transaction_id",
+                    "customer_sk",
+                    "hotel_sk",
+                    "transaction_date_key",
+                    "product_sk",
+                    "outlet_name",
+                    "payment_method",
+                    "quantity",
+                    "unit_price_amount",
+                    "total_amount_idr",
+                    "is_after_extract",
+                    "is_unit_price_imputed",
+                    "created_at",
+                    "updated_at",
+                ],
+            ),
+            (
+                "dim_customer",
+                [
+                    "customer_sk",
+                    "customer_id",
+                    "loyalty_tier",
+                    "full_name",
+                    "email",
+                    "is_email_valid",
+                    "phone",
+                    "city",
+                    "nationality",
+                    "joined_date",
+                    "valid_from",
+                    "valid_to",
+                    "is_current",
+                    "version_no",
+                    "is_inferred",
+                    "created_at",
+                    "updated_at",
+                ],
+            ),
+            ("dim_hotel", ["hotel_sk", "hotel_id", "hotel_name", "created_at", "updated_at"]),
+            ("dim_product", ["product_sk", "product_id", "product_name", "category", "created_at", "updated_at"]),
+        ],
+    )
+    def test_mart_tables_hold_only_business_columns(self, initial_warehouse, table_name, expected_columns):
+        # Act
+        columns = [
+            row[0]
+            for row in initial_warehouse.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'mart' AND table_name = ? ORDER BY ordinal_position",
+                [table_name],
+            ).fetchall()
+        ]
+
+        # Assert
+        assert columns == expected_columns
+
+    def test_every_mart_column_has_a_comment(self, initial_warehouse):
+        # Act
+        uncommented = initial_warehouse.execute(
+            "SELECT table_name, column_name FROM duckdb_columns() "
+            "WHERE schema_name = 'mart' AND NOT internal AND table_name NOT LIKE 'rpt_%' "
+            "AND (comment IS NULL OR comment = '')"
+        ).fetchall()
+
+        # Assert
+        assert uncommented == []
+
+
 class TestChecks:
     @pytest.mark.parametrize(
         ("violation_sql", "expected_check"),
         [
             (
                 "INSERT INTO mart.dim_customer (customer_id, loyalty_tier, valid_from, valid_to, is_current, "
-                "version_no, source_updated_at, batch_id) "
-                "SELECT customer_id, 'Gold', TIMESTAMP '2024-01-01', TIMESTAMP '2024-02-01', FALSE, 2, "
-                "source_updated_at, 'planted' FROM mart.dim_customer WHERE customer_id = 'CUST00001'",
+                "version_no) "
+                "SELECT customer_id, 'Gold', TIMESTAMP '2024-01-01', TIMESTAMP '2024-02-01', FALSE, 2 "
+                "FROM mart.dim_customer WHERE customer_id = 'CUST00001'",
                 "03_scd2_no_overlap",
             ),
             (

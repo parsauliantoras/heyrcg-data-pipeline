@@ -15,3 +15,5 @@
   `[^\p{L}\p{N}]+`, and `NULLIF(..., '')`.
 - **Multi-statement SQL that reads a table created earlier in the same file** works; a `CREATE MACRO` parameter named like a
   column in its subquery fails with "Conflicting column names". → Name macro parameters distinctly.
+- **DBeaver keeps the DuckDB file open** → `IO Error: Could not set lock on file ... held in dbeaver`, so `heyrcg initial`
+  or a read from another process fails. → Disconnect the DBeaver connection (or close DBeaver) before running the pipeline.
