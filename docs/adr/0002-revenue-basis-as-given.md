@@ -1,6 +1,6 @@
 # ADR 0002 — Booking revenue "as given by the source"
 
-- Status: **superseded** on 2026-11-28 by the hiring team's answer: revenue after discount (see the end of this ADR)
+- Status: **Superseded by ADR-0005** (2026-11-28): revenue after discount, from source totals, no inferred FX
 
 ## Context
 Raw `TotalRevenue_IDR` = rate × nights × FX and ignores `discount_pct` (1,475 of 1,504 discounted IDR rows). In the delta,

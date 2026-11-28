@@ -451,7 +451,7 @@ Part 4:
 
 ADRs (`docs/adr/`): 0001 stack; 0002 revenue basis (as given by source);
 0003 SCD2 split in place; 0004 first `valid_from` = 1900-01-01 and Unknown tier
-as a value.
+as a value; 0005 revenue from source totals after discount, no inferred FX (supersedes 0002).
 
 ## 10. Requirement traceability (to be filled by the build)
 
