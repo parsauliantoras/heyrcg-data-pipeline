@@ -14,7 +14,7 @@ Needs only [`uv`](https://docs.astral.sh/uv/) (it installs Python 3.12+ and Duck
 ```bash
 uv run heyrcg initial                          # reset warehouse, load the initial files (data/initial/)
 uv run heyrcg incremental --batch 2024-04-01   # apply data/delta/delta_*_2024-04-01.csv
-uv run pytest                                  # 125 tests, about 17 s
+uv run pytest                                  # 131 tests, about 20 s
 ```
 
 Other commands: `uv run heyrcg check` (blocking data checks), `uv run heyrcg rebuild [--from <batch>]`
