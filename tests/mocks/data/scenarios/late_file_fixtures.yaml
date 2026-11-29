@@ -1,0 +1,50 @@
+# Customer delta scenarios for the SCD2 split rule. Each scenario is a list of batches applied in the
+# listed order after the initial load and the 2024-04-01 delta. Event times are after the 2024-03-28
+# extract, so they are newer than the initial snapshot. Bookings created 04-03 and 04-06 give the
+# re-key something to move. Rows use the delta CSV columns.
+late_file:
+  happy_case:
+    # File 2024-04-03 (later change: Silver at 04-05, newer phone) arrives first;
+    # file 2024-04-02 (earlier change: Platinum at 04-02, older phone) arrives second.
+    batches:
+      - batch_id: "2024-04-03"
+        customers:
+          - {customer_id: CUST00017, full_name: Customer 17, email: customer.17@hotmail.com, phone: "08111111111", city: Sydney, nationality: Australian, loyalty_tier: Silver, joined_date: "2020-11-05", updated_at: "2024-04-05 00:00:00"}
+        bookings:
+          - {BookingID: BKG-30001, hotel_name: Alaya Ubud, RoomType: Suite, customer_id: CUST00017, CheckInDate: "2024-04-20", check_out_date: "2024-04-22", nights: "2", booking_status: confirmed, channel: OTA, BookingSource: Agoda, RatePerNight: "1000000", Currency: IDR, TotalRevenue_IDR: "2000000", created_at: "2024-04-03", updated_at: "2024-04-03 10:00:00"}
+          - {BookingID: BKG-30002, hotel_name: Alaya Ubud, RoomType: Suite, customer_id: CUST00017, CheckInDate: "2024-04-25", check_out_date: "2024-04-27", nights: "2", booking_status: confirmed, channel: OTA, BookingSource: Agoda, RatePerNight: "1000000", Currency: IDR, TotalRevenue_IDR: "2000000", created_at: "2024-04-06", updated_at: "2024-04-06 10:00:00"}
+      - batch_id: "2024-04-02"
+        customers:
+          - {customer_id: CUST00017, full_name: Customer 17, email: customer.17@hotmail.com, phone: "08000000000", city: Sydney, nationality: Australian, loyalty_tier: Platinum, joined_date: "2020-11-05", updated_at: "2024-04-02 00:00:00"}
+    in_order_batches: ["2024-04-02", "2024-04-03"]
+  edge_case_same_as_next:
+    # Late event with the same tier as the next version: that version is extended backward.
+    batches:
+      - batch_id: "2024-04-03"
+        customers:
+          - {customer_id: CUST00028, full_name: Customer 28, email: customer.28@gmail.com, phone: "08399846107", city: Melbourne, nationality: Indonesian, loyalty_tier: Silver, joined_date: "2022-03-21", updated_at: "2024-04-05 00:00:00"}
+        bookings:
+          - {BookingID: BKG-30011, hotel_name: Bisma Eight, RoomType: Suite, customer_id: CUST00028, CheckInDate: "2024-04-20", check_out_date: "2024-04-22", nights: "2", booking_status: confirmed, channel: OTA, BookingSource: Agoda, RatePerNight: "1000000", Currency: IDR, TotalRevenue_IDR: "2000000", created_at: "2024-04-03", updated_at: "2024-04-03 10:00:00"}
+      - batch_id: "2024-04-02"
+        customers:
+          - {customer_id: CUST00028, full_name: Customer 28, email: customer.28@gmail.com, phone: "08399846107", city: Melbourne, nationality: Indonesian, loyalty_tier: Silver, joined_date: "2022-03-21", updated_at: "2024-04-02 00:00:00"}
+  edge_case_a_b_a:
+    batches:
+      - batch_id: "2024-04-02"
+        customers:
+          - {customer_id: CUST00072, full_name: Customer 72, email: customer.72@gmail.com, phone: "08835109977", city: Bali, nationality: Indonesian, loyalty_tier: Silver, joined_date: "2021-10-12", updated_at: "2024-04-02 00:00:00"}
+          - {customer_id: CUST00072, full_name: Customer 72, email: customer.72@gmail.com, phone: "08835109977", city: Bali, nationality: Indonesian, loyalty_tier: Gold, joined_date: "2021-10-12", updated_at: "2024-04-05 00:00:00"}
+        bookings:
+          - {BookingID: BKG-30021, hotel_name: Komaneka Bisma, RoomType: Suite, customer_id: CUST00072, CheckInDate: "2024-04-20", check_out_date: "2024-04-22", nights: "2", booking_status: confirmed, channel: OTA, BookingSource: Agoda, RatePerNight: "1000000", Currency: IDR, TotalRevenue_IDR: "2000000", created_at: "2024-04-03", updated_at: "2024-04-03 10:00:00"}
+          - {BookingID: BKG-30022, hotel_name: Komaneka Bisma, RoomType: Suite, customer_id: CUST00072, CheckInDate: "2024-04-25", check_out_date: "2024-04-27", nights: "2", booking_status: confirmed, channel: OTA, BookingSource: Agoda, RatePerNight: "1000000", Currency: IDR, TotalRevenue_IDR: "2000000", created_at: "2024-04-06", updated_at: "2024-04-06 10:00:00"}
+  worst_case_same_timestamp:
+    batches:
+      - batch_id: "2024-04-02"
+        customers:
+          - {customer_id: CUST00108, full_name: Customer 108, email: customer.108@gmail.com, phone: "", city: Sydney, nationality: British, loyalty_tier: Silver, joined_date: "2022-08-14", updated_at: "2024-04-05 00:00:00"}
+          - {customer_id: CUST00108, full_name: Customer 108, email: customer.108@gmail.com, phone: "", city: Sydney, nationality: British, loyalty_tier: Platinum, joined_date: "2022-08-14", updated_at: "2024-04-05 00:00:00"}
+  edge_case_inferred_upgrade:
+    batches:
+      - batch_id: "2024-04-02"
+        customers:
+          - {customer_id: CUST19999, full_name: Customer 19999, email: customer.19999@gmail.com, phone: "08199999999", city: Jakarta, nationality: Indonesian, loyalty_tier: Gold, joined_date: "2024-03-30", updated_at: "2024-04-01 09:00:00"}

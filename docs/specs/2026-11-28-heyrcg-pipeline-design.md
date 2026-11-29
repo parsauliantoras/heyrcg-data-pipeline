@@ -1,7 +1,7 @@
 # HeyRCG take-home — pipeline design
 
 - Date: 2026-11-28
-- Status: approved by owner 2026-11-28
+- Status: approved by owner 2026-11-28; §11 updated with the hiring team's answers (2026-11-28)
 - Brief: `Take-Home Assignment - Data Engineer.pdf` (project root)
 - Gap report: produced by `/assess` in the design session (summary in §11)
 
@@ -30,8 +30,7 @@ down with its evidence, and every edge case must be visible in data
 - An engine abstraction layer. The SQL is DuckDB SQL; Part 4 explains the
   Snowflake/Fabric port. (Engineering value "ports and adapters" is applied only
   at real boundaries; the warehouse is not swapped in this project.)
-- MySQL. The local MySQL instance (`127.0.0.1:3307`, schema `heyrcg_raw`) stays
-  only for ad-hoc browsing in DBeaver.
+- MySQL (only used during profiling to browse the raw CSVs; not part of the repo).
 - Bonus marketing mart (`dim_campaign`, `fact_marketing_daily`) — only after the
   core is done; marketing CSV is landed in raw only.
 
@@ -98,7 +97,6 @@ warehouse/heyrcg.duckdb   (git-ignored)
 ```
 
 The 6 CSVs move from the project root into `data/` (owner approved).
-`scripts/load_raw_mysql.py` is updated to read from `data/`.
 
 Commands:
 - `uv run heyrcg initial` — reset DB; create meta; land initial CSVs
@@ -131,7 +129,8 @@ runner's source registry. README has a "how to add a source" note.
 Principle: **flag, don't drop.** Reject only when the business key is broken
 (missing key, key date unparsable). Every action writes
 `dq_issue(batch_id, source_table, source_row_no, business_key, rule_code, action, detail)`,
-`action ∈ {repaired, flagged, rejected, deduplicated}`. `dq_issue` is replaced
+`action ∈ {repaired, flagged, rejected, deduplicated, skipped}` (`rejected` = kept out of staging;
+`skipped` = staged, but its change is not applied: stale update, same-timestamp tier conflict). `dq_issue` is replaced
 per batch (delete + insert), so re-runs do not grow it.
 Reconciliation test per table and batch: raw rows = staged + rejected + deduplicated.
 
@@ -166,7 +165,7 @@ Value mappings are seed CSVs; an unmapped spelling → `unknown` + `dq_issue`.
   - `revenue_idr_amount` = source value; when null, filled per
     `config.revenue_fill_basis` (default `gross`, the raw method),
     `is_revenue_imputed = TRUE`. Never imputed for cancelled / no_show.
-  - `recognised_revenue_idr_amount` = `revenue_idr_amount` if status ∈
+  - (superseded, see §6.1) `recognised_revenue_idr_amount` = `revenue_idr_amount` if status ∈
     `config.revenue_statuses` (default `confirmed, checked_in, checked_out`), else 0.
 - Unparsable `nights` or amount → NULL + `flagged`.
 - 2 suspected duplicate bookings (same customer/hotel/dates, different ids:
@@ -227,9 +226,10 @@ Columns: `customer_sk` (sequence), `customer_id`, `loyalty_tier`, SCD1 attribute
 + `-1`. SCD1. Outlet stays in the POS fact as a column.
 
 ### dim_date
-`date_key` (YYYYMMDD), calendar fields. Range **2023-10-01 to 2024-12-31**: wider
-than the brief's Q1–Q2 because `created_at` starts 2023-10-04 and some delta
-stays are in April or later. `-1` for out-of-range.
+`date_key` (YYYYMMDD), calendar fields. Range **2020-01-01 to 2030-12-31**: wider
+than the brief's Q1–Q2 because `created_at` starts 2023-10-04 and later deltas
+carry future stays; a narrower range made out-of-range dates fall back to `-1`
+and failed the report snapshot (final review). `-1` = unknown.
 
 ### dim_product (small bonus)
 15 products + category, from `product_map`.
@@ -250,6 +250,17 @@ stays are in April or later. `-1` for out-of-range.
 `transaction_date_key`, `product_sk`, outlet_name, payment_method, quantity,
 unit_price_amount, total_amount_idr, `is_after_extract`, `row_hash`, `batch_id`,
 audit. Physically ordered by transaction date.
+
+### 6.1 Stakeholder-facing mart (owner decision, 2026-11-29)
+The mart holds only keys, business columns, data-quality flags and `created_at` / `updated_at`, each with a
+`COMMENT ON COLUMN` description. Source values stay in `raw` / `stg`. Pipeline-control columns move to sidecar tables:
+`meta.fact_bookings_load_state` (`booking_as_of_at`, `source_updated_at`, `row_hash`, stored source total, discount,
+`is_discount_in_source_total`, `batch_id`), `meta.fact_pos_load_state` (`row_hash`, `batch_id`) and
+`meta.customer_load_state` (`scd1_source_updated_at`, the SCD1 guard). `batch_id` is dropped from the dimensions.
+Revenue columns in `fact_bookings`: `booking_value_idr_amount` (after discount, cancelled included) and
+`revenue_idr_amount` (final: booking value for revenue statuses, 0 for cancelled / no-show). Earlier mentions of
+`row_hash`, `source_updated_at`, `batch_id` or `recognised_revenue_idr_amount` on mart tables in §6–§7 refer to these
+homes now.
 
 ### Null strategy
 - Foreign keys never NULL: `-1` (unknown) or an inferred member.
@@ -308,7 +319,10 @@ happen only when `row_hash` differs, so a re-run leaves audit columns unchanged.
 - `WHEN NOT MATCHED THEN INSERT`
 - Rows not newer than target and with a different hash → `dq_issue stale_update`
   (BKG-00012). Same timestamp and same hash → silent replay, no `dq_issue`.
-- `RETURNING merge_action` → counts into `run_log`.
+- A newer row with the same hash only moves `source_updated_at` forward (outcome `refreshed`), so an older row
+  arriving later is stale instead of overwriting it (final review).
+- `RETURNING merge_action` → `stg.merge_actions` → counts into `run_log`; blocking check 07 compares them with
+  the planned outcomes (verifier).
 - Out-of-order booking files are safe by this per-row rule.
 
 ### 7.4 Customer SCD2 — one split rule
@@ -446,7 +460,7 @@ Part 4:
 
 ADRs (`docs/adr/`): 0001 stack; 0002 revenue basis (as given by source);
 0003 SCD2 split in place; 0004 first `valid_from` = 1900-01-01 and Unknown tier
-as a value.
+as a value; 0005 revenue from source totals after discount, no inferred FX (supersedes 0002).
 
 ## 10. Requirement traceability (to be filled by the build)
 
@@ -468,14 +482,20 @@ as a value.
 | R3.7 untrusted delta | same staging SQL | delta staging test |
 | R4.1–R4.3 | README | — |
 
-## 11. Open items
+## 11. Business rules — answered by the hiring team (2026-11-28)
 
-Waiting on the hiring team (questions sent 2026-11-28); defaults in `config.py`:
-1. Revenue before or after discount → default as given by source.
-2. Month basis and revenue statuses → default check-in month; confirmed,
-   checked_in, checked_out.
-3. "Guest" in F&B per guest → default distinct customers with known-customer POS revenue.
-4. POS rows after the 28 Mar extract → default kept in fact, excluded from reports.
+1. Revenue after discount; the raw file's undiscounted totals are a source bug → `revenue_basis = net`. Owner
+   decision: no inferred FX. Revenue = source total `TotalRevenue_IDR`, × (1 − discount) when the discount is not in it
+   yet, decided per row (`is_discount_in_source_total`: raw → no; delta → yes, unless resent with the same total and
+   discount, then the stored basis). Missing totals: IDR computed as rate × nights × (1 − discount); non-IDR left NULL
+   and flagged `revenue_missing_no_fx` (38). FX seed removed. Supersedes ADR 0002's earlier default.
+2. Revenue split across each night of the stay; cancelled and no-show count as zero → `revenue_month_basis = stay_night`.
+3. F&B per guest = all F&B revenue (with or without customer id) ÷ distinct customers with a stay at that hotel in the
+   month → `fnb_guest_basis = staying_guest`.
+4. POS rows dated on/after the extract are kept and noted → `include_after_extract_pos = True`.
+
+R3.6 under these rules (March, net, per night): Alaya Ubud +7,264,738.00; Bisma Eight −18,164,025.60;
+The Mulia Nusa Dua +35,360,000.00; others 0 — matched to the cent by an independent calculation from the CSVs.
 
 ## 12. Left to the builder
 - Exact SQL shape (CTEs per the FitHub SQL standard; MySQL not involved).

@@ -1,0 +1,20 @@
+source_value,booking_status
+confirmed,confirmed
+confirm,confirmed
+checked in,checked_in
+checked-in,checked_in
+checked_in,checked_in
+checkedin,checked_in
+checked out,checked_out
+checked-out,checked_out
+checked_out,checked_out
+checkedout,checked_out
+completed,checked_out
+cancelled,cancelled
+canceled,cancelled
+cancel,cancelled
+cnx,cancelled
+no show,no_show
+no-show,no_show
+no_show,no_show
+noshow,no_show

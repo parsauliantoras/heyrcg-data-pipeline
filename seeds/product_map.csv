@@ -1,0 +1,24 @@
+source_value,product_id,product_name,category
+beef burger,beef_burger,Beef Burger,Food
+bintang beer,bintang_beer,Bintang Beer,Beverage
+caesar salad,caesar_salad,Caesar Salad,Food
+chocolate lava cake,chocolate_lava_cake,Chocolate Lava Cake,Dessert
+club sandwich,club_sandwich,Club Sandwich,Food
+cocktail,cocktail,Cocktail,Beverage
+cock tail,cocktail,Cocktail,Beverage
+coctail,cocktail,Cocktail,Beverage
+coffee,coffee,Coffee,Beverage
+coffee (hot),coffee,Coffee,Beverage
+coffie,coffee,Coffee,Beverage
+kopi,coffee,Coffee,Beverage
+fish & chips,fish_and_chips,Fish & Chips,Food
+fresh juice,fresh_juice,Fresh Juice,Beverage
+ice cream,ice_cream,Ice Cream,Dessert
+nasi goreng,nasi_goreng,Nasi Goreng,Food
+nasi goreng spesial,nasi_goreng,Nasi Goreng,Food
+nasi_goreng,nasi_goreng,Nasi Goreng,Food
+nasigoreng,nasi_goreng,Nasi Goreng,Food
+pasta carbonara,pasta_carbonara,Pasta Carbonara,Food
+smoothie,smoothie,Smoothie,Beverage
+sparkling water,sparkling_water,Sparkling Water,Beverage
+tiramisu,tiramisu,Tiramisu,Dessert

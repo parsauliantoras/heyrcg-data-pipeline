@@ -1,0 +1,26 @@
+-- Product dimension (SCD1) from seeds/product_map.csv. product_sk -1 = unknown.
+CREATE OR REPLACE SEQUENCE mart.seq_product_sk START 1;
+
+CREATE OR REPLACE TABLE mart.dim_product (
+  product_sk INTEGER PRIMARY KEY DEFAULT NEXTVAL('mart.seq_product_sk'),
+  product_id VARCHAR NOT NULL UNIQUE,
+  product_name VARCHAR NOT NULL,
+  category VARCHAR NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP(),
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_LOCALTIMESTAMP()
+);
+
+INSERT INTO mart.dim_product (product_sk, product_id, product_name, category)
+VALUES (-1, 'unknown', 'Unknown', 'Unknown');
+
+INSERT INTO mart.dim_product (product_id, product_name, category)
+SELECT
+  SPM.product_id,
+  MIN(SPM.product_name) AS product_name,
+  MIN(SPM.category) AS category
+FROM
+  stg.seed_product_map AS SPM
+GROUP BY
+  SPM.product_id
+ORDER BY
+  SPM.product_id;
