@@ -2,7 +2,7 @@
 
 - Date: 2026-11-28
 - Status: approved by owner 2026-11-28; §11 updated with the hiring team's answers (2026-11-28)
-- Brief: `Take-Home Assignment - Data Engineer.pdf` (project root)
+- Brief: HeyRCG take-home brief (PDF, not included in this repository)
 - Gap report: produced by `/assess` in the design session (summary in §11)
 
 ## 1. Intent
